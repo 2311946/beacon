@@ -46,6 +46,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.metadataAs
 import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.util.HttpException
+import me.rerere.ai.util.HttpFailureDetails
 import me.rerere.ai.util.configureReferHeaders
 import me.rerere.ai.util.configureSessionHeaders
 import me.rerere.ai.util.encodeBase64
@@ -102,7 +103,12 @@ internal class InteractionsAPI(
         // await() waits for the response headers; reading the body can still block.
         client.newCall(request).await().use { response ->
             if (!response.isSuccessful) {
-                throw HttpException("Failed to get response: ${response.code} ${response.body.string()}", response.code)
+                val bodyRaw = response.body.string()
+                throw HttpException(
+                    "Failed to get response: ${response.code} $bodyRaw",
+                    response.code,
+                    HttpFailureDetails.fromResponse(response, bodyRaw),
+                )
             }
             val bodyJson = json.parseToJsonElement(response.body.string()).jsonObject
             parseInteraction(bodyJson, fallbackModel = params.model.modelId)
@@ -124,7 +130,7 @@ internal class InteractionsAPI(
         fun sendChunks(chunks: Iterable<StreamChunk>) {
             chunks.forEach { chunk ->
                 trySend(chunk).onFailure { e ->
-                    if (!diagnosticMode) Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
+                    if (!diagnosticMode) Log.w(TAG, "onEvent: chunk dropped (${e?.javaClass?.name})")
                 }
             }
         }
@@ -159,12 +165,13 @@ internal class InteractionsAPI(
                         exception = Exception("Unknown error: ${response.code}")
                     }
                 } catch (e: Throwable) {
-                    if (!diagnosticMode) Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
+                    if (!diagnosticMode) Log.w(TAG, "onFailure: ${e.javaClass.name}, status=${response?.code}")
                 } finally {
                     if (response != null && !response.isSuccessful) {
                         exception = HttpException(
                             exception?.message ?: "Unknown error: ${response.code}",
-                            response.code
+                            response.code,
+                            HttpFailureDetails.fromResponse(response, bodyRaw),
                         )
                     }
                     close(exception ?: Exception("Stream failed"))

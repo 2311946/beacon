@@ -4,11 +4,225 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import me.rerere.rikkahub.utils.JsonInstant
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.uuid.Uuid
 
 class GroupSettingsDraftTest {
+    @Test fun `群上下文按最老和中期 JSON 逐字段迁移且新键优先`() {
+        val cases = listOf(
+            """{"singleChatContextCount":9}""" to listOf<Int?>(9, 9, null),
+            """{"singleChatContextCount":9,"singleChatContextCountOverride":3}""" to listOf<Int?>(3, 3, null),
+            """{"singleChatContextCount":9,"singleChatContextCountOverride":null}""" to listOf<Int?>(null, null, null),
+            """{"singleChatContextCountOverride":4}""" to listOf<Int?>(4, 4, null),
+            """{"singleChatContextCount":9,"singleChatContextCountOverride":3,"groupPrivateChatContextCountOverride":null}""" to
+                listOf<Int?>(null, 3, null),
+            """{"singleChatContextCount":9,"singleChatContextCountOverride":3,"privateGroupChatContextCountOverride":null}""" to
+                listOf<Int?>(3, null, null),
+            """{"singleChatContextCount":9,"singleChatContextCountOverride":3,"groupPrivateChatContextCountOverride":7,"privateGroupChatContextCountOverride":2,"groupMessageContextLimitOverride":0}""" to
+                listOf<Int?>(7, 2, 0),
+            """{"singleChatContextCount":9,"singleChatContextCountOverride":null,"groupPrivateChatContextCountOverride":2,"privateGroupChatContextCountOverride":8,"groupMessageContextLimitOverride":140}""" to
+                listOf<Int?>(2, 8, 140),
+            """{"singleChatContextCount":9,"singleChatContextCountOverride":3,"groupPrivateChatContextCountOverride":null,"privateGroupChatContextCountOverride":null,"groupMessageContextLimitOverride":null}""" to
+                listOf<Int?>(null, null, null),
+        )
+        val defaults = GroupChatDefaults(groupPrivateChatContextCount = 6,
+            privateGroupChatContextCount = 8, groupMessageContextLimit = 100)
+        listOf(Json, JsonInstant).forEach { json ->
+            cases.forEach { (encoded, expected) ->
+                val group = json.decodeFromString<GroupChat>(encoded)
+                assertEquals(encoded, expected, listOf(group.groupPrivateChatContextCountOverride,
+                    group.privateGroupChatContextCountOverride, group.groupMessageContextLimitOverride))
+                val resolved = group.resolved(defaults)
+                assertEquals(expected[0] ?: 6, resolved.groupPrivateChatContextCount)
+                assertEquals(expected[1] ?: 8, resolved.privateGroupChatContextCount)
+                assertEquals(expected[2] ?: 100, resolved.groupMessageContextLimit)
+                assertEquals(group, json.decodeFromString<GroupChat>(json.encodeToString(group)))
+            }
+        }
+    }
+
+    @Test fun `旧全局互通数量迁移双向且新全局字段独立优先`() {
+        listOf(Json, JsonInstant).forEach { json ->
+            val defaults = json.decodeFromString<GroupChatDefaults>("""{"singleChatContextCount":8}""")
+            assertEquals(8, defaults.legacySingleChatContextCount)
+            assertEquals(8, defaults.groupPrivateChatContextCount)
+            assertEquals(8, defaults.privateGroupChatContextCount)
+            assertEquals(0, defaults.groupMessageContextLimit)
+            assertEquals(defaults, json.decodeFromString<GroupChatDefaults>(json.encodeToString(defaults)))
+            val mixed = json.decodeFromString<GroupChatDefaults>(
+                """{"singleChatContextCount":8,"groupPrivateChatContextCount":2,"groupMessageContextLimit":130}"""
+            )
+            assertEquals(2, mixed.groupPrivateChatContextCount)
+            assertEquals(8, mixed.privateGroupChatContextCount)
+            assertEquals(130, mixed.groupMessageContextLimit)
+            val otherDirection = json.decodeFromString<GroupChatDefaults>(
+                """{"singleChatContextCount":8,"privateGroupChatContextCount":3}"""
+            )
+            assertEquals(8, otherDirection.groupPrivateChatContextCount)
+            assertEquals(3, otherDirection.privateGroupChatContextCount)
+            val explicit = json.decodeFromString<GroupChatDefaults>(
+                """{"singleChatContextCount":8,"groupPrivateChatContextCount":2,"privateGroupChatContextCount":7,"groupMessageContextLimit":0}"""
+            )
+            assertEquals(2, explicit.groupPrivateChatContextCount)
+            assertEquals(7, explicit.privateGroupChatContextCount)
+            assertEquals(0, explicit.groupMessageContextLimit)
+        }
+        assertEquals(5, GroupChatDefaults().groupPrivateChatContextCount)
+        assertEquals(5, GroupChatDefaults().privateGroupChatContextCount)
+        assertEquals(0, GroupChatDefaults().groupMessageContextLimit)
+    }
+
+    @Test fun `群上下文三字段分别继承最新全局且零历史上限不是继承`() {
+        val defaults = GroupChatDefaults(groupPrivateChatContextCount = 3,
+            privateGroupChatContextCount = 7, groupMessageContextLimit = 100)
+        val changed = defaults.copy(groupPrivateChatContextCount = 8,
+            privateGroupChatContextCount = 2, groupMessageContextLimit = 160)
+        assertEquals(defaults, GroupChat().resolved(defaults))
+        assertEquals(changed, GroupChat().resolved(changed))
+        val cases = listOf(
+            GroupChat(groupPrivateChatContextCountOverride = 4) to changed.copy(groupPrivateChatContextCount = 4),
+            GroupChat(privateGroupChatContextCountOverride = 6) to changed.copy(privateGroupChatContextCount = 6),
+            GroupChat(groupMessageContextLimitOverride = 0) to changed.copy(groupMessageContextLimit = 0),
+        )
+        cases.forEach { (group, expected) -> assertEquals(expected, group.resolved(changed)) }
+        val group = GroupChat(groupPrivateChatContextCountOverride = 4,
+            privateGroupChatContextCountOverride = 6, groupMessageContextLimitOverride = 0)
+        assertEquals(defaults.copy(groupPrivateChatContextCount = 4,
+            privateGroupChatContextCount = 6, groupMessageContextLimit = 0), group.resolved(defaults))
+    }
+
+    @Test fun `群上下文解析规范化双向互通和历史边界但不修改存储值`() {
+        listOf(Int.MIN_VALUE, -1, 0, 1, 5, 10, 11, 49, 50, 51, Int.MAX_VALUE).forEach { count ->
+            listOf(Int.MIN_VALUE, -1, 0, 1, 100, 200, 201, Int.MAX_VALUE).forEach { limit ->
+                val defaults = GroupChatDefaults(groupPrivateChatContextCount = count,
+                    privateGroupChatContextCount = count, groupMessageContextLimit = limit)
+                val group = GroupChat(groupPrivateChatContextCountOverride = count,
+                    privateGroupChatContextCountOverride = count, groupMessageContextLimitOverride = limit)
+                listOf(GroupChat().resolved(defaults), group.resolved(GroupChatDefaults())).forEach { resolved ->
+                    val expectedCount = if (count <= 0) 5 else count.coerceAtMost(50)
+                    assertEquals(expectedCount, resolved.groupPrivateChatContextCount)
+                    assertEquals(expectedCount, resolved.privateGroupChatContextCount)
+                    assertEquals(limit.coerceIn(0, 200), resolved.groupMessageContextLimit)
+                }
+                assertEquals(count, defaults.groupPrivateChatContextCount)
+                assertEquals(count, defaults.privateGroupChatContextCount)
+                assertEquals(limit, defaults.groupMessageContextLimit)
+                assertEquals(count, group.groupPrivateChatContextCountOverride)
+                assertEquals(count, group.privateGroupChatContextCountOverride)
+                assertEquals(limit, group.groupMessageContextLimitOverride)
+            }
+        }
+    }
+
+    @Test fun `双向互通五十条经草稿合并及两种 JSON 往返保留`() {
+        val defaultsBase = GroupChatDefaults()
+        val defaults = mergeGroupDefaultsDraft(defaultsBase, defaultsBase, defaultsBase.copy(
+            groupPrivateChatContextCount = 50, privateGroupChatContextCount = 50))
+        val groupBase = GroupChat(name = "群")
+        val group = mergeGroupSettingsDraft(groupBase, groupBase, groupBase.copy(
+            groupPrivateChatContextCountOverride = 50, privateGroupChatContextCountOverride = 50))
+        listOf(Json, JsonInstant).forEach { encoder ->
+            val defaultsStored = encoder.encodeToString(defaults)
+            val groupStored = encoder.encodeToString(group)
+            listOf(Json, JsonInstant).forEach { decoder ->
+                val restoredDefaults = decoder.decodeFromString<GroupChatDefaults>(defaultsStored)
+                val restoredGroup = decoder.decodeFromString<GroupChat>(groupStored)
+                assertEquals(defaults, restoredDefaults)
+                assertEquals(group, restoredGroup)
+                listOf(GroupChat().resolved(restoredDefaults), restoredGroup.resolved(defaultsBase)).forEach { resolved ->
+                    assertEquals(50, resolved.groupPrivateChatContextCount)
+                    assertEquals(50, resolved.privateGroupChatContextCount)
+                }
+            }
+        }
+    }
+
+    @Test fun `升级群重置三项继承后普通 Json 和 JsonInstant 往返不复活旧值`() {
+        val defaults = GroupChatDefaults(groupPrivateChatContextCount = 2,
+            privateGroupChatContextCount = 7, groupMessageContextLimit = 150)
+        listOf(
+            """{"singleChatContextCount":9}""",
+            """{"singleChatContextCount":9,"singleChatContextCountOverride":4,"groupMessageContextLimitOverride":80}""",
+        ).forEach { encoded ->
+            val base = JsonInstant.decodeFromString<GroupChat>(encoded)
+            val latest = base.copy(conversationId = Uuid.random(), chatModelId = Uuid.random())
+            val reset = mergeGroupSettingsDraft(latest, base, base.copy(
+                groupPrivateChatContextCountOverride = null, privateGroupChatContextCountOverride = null,
+                groupMessageContextLimitOverride = null))
+            assertEquals(latest.conversationId, reset.conversationId)
+            assertEquals(latest.chatModelId, reset.chatModelId)
+            assertEquals(9, reset.legacySingleChatContextCount)
+            assertEquals(base.legacySingleChatContextCountOverride, reset.legacySingleChatContextCountOverride)
+            listOf(Json, JsonInstant).forEach { encoder ->
+                val stored = encoder.encodeToString(reset)
+                val fields = encoder.parseToJsonElement(stored).jsonObject
+                assertEquals(JsonNull, fields["groupPrivateChatContextCountOverride"])
+                assertEquals(JsonNull, fields["privateGroupChatContextCountOverride"])
+                listOf(Json, JsonInstant).forEach { decoder ->
+                    val restored = decoder.decodeFromString<GroupChat>(stored)
+                    assertEquals(reset, restored)
+                    assertNull(restored.groupMessageContextLimitOverride)
+                    assertEquals(defaults, restored.resolved(defaults))
+                    assertEquals(defaults.copy(groupPrivateChatContextCount = 6, groupMessageContextLimit = 0),
+                        restored.resolved(defaults.copy(groupPrivateChatContextCount = 6, groupMessageContextLimit = 0)))
+                    assertEquals(restored, decoder.decodeFromString<GroupChat>(decoder.encodeToString(restored)))
+                }
+            }
+        }
+    }
+
+    @Test fun `群上下文草稿三字段独立合并和恢复继承且保留实时字段与外部修改`() {
+        val base = GroupChat(name = "群", groupPrivateChatContextCountOverride = 3,
+            privateGroupChatContextCountOverride = 4, groupMessageContextLimitOverride = 80)
+        val latest = base.copy(conversationId = Uuid.random(), chatModelId = Uuid.random(),
+            memberIds = listOf(Uuid.random()), enabled = false, systemPromptOverride = "外部提示词",
+            groupPrivateChatContextCountOverride = 8, privateGroupChatContextCountOverride = 9,
+            groupMessageContextLimitOverride = 160)
+        val cases = listOf(
+            base.copy(groupPrivateChatContextCountOverride = 2) to latest.copy(groupPrivateChatContextCountOverride = 2),
+            base.copy(privateGroupChatContextCountOverride = 7) to latest.copy(privateGroupChatContextCountOverride = 7),
+            base.copy(groupMessageContextLimitOverride = 0) to latest.copy(groupMessageContextLimitOverride = 0),
+            base.copy(groupPrivateChatContextCountOverride = null) to latest.copy(groupPrivateChatContextCountOverride = null),
+            base.copy(privateGroupChatContextCountOverride = null) to latest.copy(privateGroupChatContextCountOverride = null),
+            base.copy(groupMessageContextLimitOverride = null) to latest.copy(groupMessageContextLimitOverride = null),
+        )
+        cases.forEach { (draft, expected) ->
+            assertEquals(expected, mergeGroupSettingsDraft(latest, base,
+                draft.copy(conversationId = Uuid.random(), chatModelId = Uuid.random())))
+        }
+        val reverted = base.copy(groupPrivateChatContextCountOverride = 1,
+            privateGroupChatContextCountOverride = 2, groupMessageContextLimitOverride = 0).copy(
+            groupPrivateChatContextCountOverride = 3, privateGroupChatContextCountOverride = 4,
+            groupMessageContextLimitOverride = 80)
+        assertEquals(latest, mergeGroupSettingsDraft(latest, base, reverted))
+        assertEquals(latest, mergeGroupSettingsDraft(latest, base, base))
+        assertEquals(3, base.groupPrivateChatContextCountOverride)
+        assertEquals(4, base.privateGroupChatContextCountOverride)
+        assertEquals(80, base.groupMessageContextLimitOverride)
+    }
+
+    @Test fun `全局上下文草稿三字段独立合并且保留外部修改`() {
+        val base = GroupChatDefaults()
+        val latest = base.copy(groupPrivateChatContextCount = 8, privateGroupChatContextCount = 9,
+            groupMessageContextLimit = 160, autoChatRounds = 7, systemPrompt = "外部全局提示词")
+        val cases = listOf(
+            base.copy(groupPrivateChatContextCount = 2) to latest.copy(groupPrivateChatContextCount = 2),
+            base.copy(privateGroupChatContextCount = 3) to latest.copy(privateGroupChatContextCount = 3),
+            base.copy(groupMessageContextLimit = 100) to latest.copy(groupMessageContextLimit = 100),
+        )
+        cases.forEach { (draft, expected) -> assertEquals(expected, mergeGroupDefaultsDraft(latest, base, draft)) }
+        assertEquals(latest.copy(groupMessageContextLimit = 0), mergeGroupDefaultsDraft(
+            latest, base.copy(groupMessageContextLimit = 80), base))
+        val reverted = base.copy(groupPrivateChatContextCount = 2,
+            privateGroupChatContextCount = 3, groupMessageContextLimit = 100).copy(
+            groupPrivateChatContextCount = 5, privateGroupChatContextCount = 5, groupMessageContextLimit = 0)
+        assertEquals(latest, mergeGroupDefaultsDraft(latest, base, reverted))
+        assertEquals(latest, mergeGroupDefaultsDraft(latest, base, base))
+        assertEquals(GroupChatDefaults(), base)
+    }
+
     @Test fun `旧配置继承自动总结内置默认值`() {
         val defaults = Json.decodeFromString<GroupChatDefaults>("""{"autoChatRounds":4}""")
         val group = Json.decodeFromString<GroupChat>("""{"name":"旧群","autoModeDelay":8}""")
@@ -175,7 +389,8 @@ class GroupSettingsDraftTest {
         val base = GroupChatDefaults()
         val prompt = "第一行\n第二行\n"
         val latest = base.copy(activationStrategy = GroupActivationStrategy.MANUAL, autoChatRounds = 7,
-            autoModeDelay = 21, singleChatContextCount = 9)
+            autoModeDelay = 21, groupPrivateChatContextCount = 9,
+            privateGroupChatContextCount = 7, groupMessageContextLimit = 100)
         val saved = mergeGroupDefaultsDraft(latest, base, base.copy(systemPrompt = prompt))
         assertEquals(DEFAULT_GROUP_CHAT_SYSTEM_PROMPT, base.systemPrompt)
         assertEquals(latest.copy(systemPrompt = prompt), saved)
@@ -242,14 +457,18 @@ class GroupSettingsDraftTest {
     }
 
     @Test fun `reset inheritance remains draft until committed`() {
-        val base = GroupChat(name = "群", autoChatRoundsOverride = 8, singleChatContextCountOverride = 10,
-            systemPromptOverride = "自定义提示词")
-        val draft = base.copy(autoChatRoundsOverride = null, singleChatContextCountOverride = null, systemPromptOverride = null)
+        val base = GroupChat(name = "群", autoChatRoundsOverride = 8,
+            groupPrivateChatContextCountOverride = 10, privateGroupChatContextCountOverride = 8,
+            groupMessageContextLimitOverride = 120, systemPromptOverride = "自定义提示词")
+        val draft = base.copy(autoChatRoundsOverride = null, groupPrivateChatContextCountOverride = null,
+            privateGroupChatContextCountOverride = null, groupMessageContextLimitOverride = null, systemPromptOverride = null)
         assertEquals(8, base.autoChatRoundsOverride)
         assertEquals("自定义提示词", base.systemPromptOverride)
         val saved = mergeGroupSettingsDraft(base, base, draft)
         assertNull(saved.autoChatRoundsOverride)
-        assertNull(saved.singleChatContextCountOverride)
+        assertNull(saved.groupPrivateChatContextCountOverride)
+        assertNull(saved.privateGroupChatContextCountOverride)
+        assertNull(saved.groupMessageContextLimitOverride)
         assertNull(saved.systemPromptOverride)
         assertEquals(GroupChatDefaults(), saved.resolved(GroupChatDefaults()))
     }
@@ -266,7 +485,8 @@ class GroupSettingsDraftTest {
     @Test fun `global draft edits are isolated and preserve unrelated current fields`() {
         val base = GroupChatDefaults()
         val draft = base.copy(autoChatRounds = 6)
-        val latest = base.copy(singleChatContextCount = 15)
+        val latest = base.copy(groupPrivateChatContextCount = 9,
+            privateGroupChatContextCount = 7, groupMessageContextLimit = 150)
         assertEquals(2, base.autoChatRounds)
         assertEquals(latest.copy(autoChatRounds = 6), mergeGroupDefaultsDraft(latest, base, draft))
     }

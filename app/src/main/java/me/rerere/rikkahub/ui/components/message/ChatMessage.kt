@@ -85,6 +85,8 @@ import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.ai.decodeMemoryRecallSnapshot
+import me.rerere.rikkahub.data.ai.mergeSplitChatImageDirectives
 import me.rerere.rikkahub.data.datastore.StickerStore
 import me.rerere.rikkahub.data.model.StickerReplyResolver
 import me.rerere.rikkahub.data.model.AssistantAffectScope
@@ -301,7 +303,7 @@ fun ChatMessage(
                 MessagePartsBlock(
                     assistant = assistant,
                     role = message.role,
-                    parts = message.parts,
+                    parts = message.parts.mergeSplitChatImageDirectives(streaming = loading),
                     annotations = message.annotations,
                     loading = loading,
                     model = model,
@@ -317,6 +319,10 @@ fun ChatMessage(
                         content = translation,
                         onClickCitation = {}
                     )
+                }
+
+                if (message.role == MessageRole.ASSISTANT) {
+                    ChatMessageRecallPanel(message.recallSnapshot)
                 }
             }
 
@@ -405,6 +411,87 @@ fun ChatMessage(
 
 // 思考链折叠时默认保留的尾部步骤数
 private const val COLLAPSED_VISIBLE_STEPS = 2
+
+@Composable
+private fun ChatMessageRecallPanel(snapshot: String?) {
+    val fragments = remember(snapshot) { decodeMemoryRecallSnapshot(snapshot) }
+    if (fragments.isEmpty()) return
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(snapshot) {
+        mutableStateOf(false)
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.small)
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "本轮召回 · ${fragments.size} 条",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = if (expanded) "⌃" else "⌄",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        AnimatedVisibility(visible = expanded) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                ),
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    fragments.forEach { fragment ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = fragment.path,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = "版本 ${fragment.version} · 片段 ${fragment.chunk + 1}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = fragment.content,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 6,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun WakeupMessageNotice(

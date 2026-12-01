@@ -137,6 +137,7 @@ class GroupChatVM(
             settingsStore.update { settings -> settings.copy(assistants = settings.assistants.map {
                 if (it.id == assistant.id) assistant.copy(
                     allowAiModifySettings = it.allowAiModifySettings,
+                    enableActivityRecording = it.enableActivityRecording,
                 ) else it
             }) }
         }

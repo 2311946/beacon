@@ -3,10 +3,26 @@ package me.rerere.rikkahub.data.ai
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.normalizeChatContextCount
+import me.rerere.rikkahub.data.model.normalizeGroupMessageContextLimit
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+/** 群历史独立于互通条数；0 跟随本轮实际发言助手，私聊始终沿用助手配置。 */
+internal fun Settings.requestContextMessageLimit(
+    conversation: Conversation,
+    assistant: Assistant,
+): Int {
+    if (conversation.config?.isGroupChat != true) return assistant.contextMessageLimit
+    val groupLimit = groupChats.firstOrNull { it.conversationId == conversation.id }
+        ?.resolved(groupChatDefaults)?.groupMessageContextLimit
+        ?: normalizeGroupMessageContextLimit(groupChatDefaults.groupMessageContextLimit)
+    return groupLimit.takeIf { it > 0 } ?: assistant.contextMessageLimit
+}
 
 /** 只带入真实对话正文，不带工具、思考、内部唤醒指令或压缩摘要，避免递归注入。 */
 internal fun bridgeMessageText(message: UIMessage): String? {
@@ -22,6 +38,26 @@ internal fun recentBridgeMessages(messages: List<UIMessage>, count: Int): List<U
     .distinctBy { it.id }
     .sortedWith(compareBy<UIMessage> { it.createdAt }.thenBy { it.id.toString() })
     .takeLast(normalizeChatContextCount(count))
+
+private val groupHistoryTriggerKeywords = listOf(
+    "群里", "群聊", "群消息", "群记录", "群内", "群里聊", "群中的", "群里发生",
+    "裴寂", "裴洵", "江溯", "溯", "邹峥", "何瑞璋", "沈晏",
+)
+
+internal fun shouldInjectGroupChatHistory(
+    userMessage: String,
+    forceInjection: Boolean,
+    extraKeywords: Collection<String> = emptyList(),
+): Boolean {
+    if (forceInjection) return true
+    val keywords = (groupHistoryTriggerKeywords + extraKeywords)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+    return keywords.any { keyword -> userMessage.contains(keyword, ignoreCase = true) }
+}
+
+internal const val GROUP_CHAT_HISTORY_INJECTION_LIMIT = 25
 
 internal data class SourcedBridgeMessage(
     val conversationId: kotlin.uuid.Uuid,

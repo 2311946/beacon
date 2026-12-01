@@ -1,10 +1,34 @@
 package me.rerere.rikkahub.data.ai
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.utils.JsonInstant
+
+@Serializable
+internal data class MemoryRecallSnapshotItem(
+    val path: String,
+    val version: String,
+    val chunk: Int,
+    val content: String,
+)
+
+internal fun encodeMemoryRecallSnapshot(hits: List<MemoryRecallHit>): String? {
+    val items = hits.distinctBy { listOf(it.path, it.version, it.chunkIndex.toString(), it.content) }
+        .map { MemoryRecallSnapshotItem(it.path, it.version, it.chunkIndex, it.content) }
+    return items.takeIf { it.isNotEmpty() }?.let { JsonInstant.encodeToString(it) }
+}
+
+internal fun decodeMemoryRecallSnapshot(value: String?): List<MemoryRecallSnapshotItem> {
+    if (value.isNullOrBlank()) return emptyList()
+    return runCatching { JsonInstant.decodeFromString<List<MemoryRecallSnapshotItem>>(value) }
+        .getOrDefault(emptyList())
+}
 
 /** 必须在群聊将其他成员的 ASSISTANT 改写为 USER 之前调用；不扫描工具或桥接文本。 */
 internal fun extractMemoryRecallQuery(rawHistory: List<UIMessage>): String {

@@ -192,8 +192,11 @@ class AssistantDetailVM(
                     assistants = settings.assistants.map {
                         if (it.id == assistant.id) {
                             replaced = it
-                            // 授权只能由专用开关修改，其他页面的旧快照不能恢复已撤销的授权。
-                            assistant.copy(allowAiModifySettings = it.allowAiModifySettings)
+                            // 专用开关只在最新助手上修改，其他页面的旧快照不能覆盖它们。
+                            assistant.copy(
+                                allowAiModifySettings = it.allowAiModifySettings,
+                                enableActivityRecording = it.enableActivityRecording,
+                            )
                         } else {
                             it
                         }
@@ -203,6 +206,12 @@ class AssistantDetailVM(
                 checkAvatarDelete(old = old, new = assistant) // 删除旧头像
                 checkBackgroundDelete(old = old, new = assistant) // 删除旧背景
             }
+        }
+    }
+
+    fun updateActivityRecording(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsStore.updateAssistantActivityRecording(assistantId, enabled)
         }
     }
 

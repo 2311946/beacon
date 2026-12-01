@@ -30,7 +30,7 @@ val repositoryModule = module {
     }
 
     single {
-        AutonomousActivityRepository(database = get())
+        AutonomousActivityRepository(database = get(), settingsStore = get())
     }
 
     single {

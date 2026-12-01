@@ -102,6 +102,8 @@
   <string name="assistant_page_quick_messages">快捷消息</string>
   <string name="assistant_page_recent_chats">参考历史聊天记录</string>
   <string name="assistant_page_recent_chats_desc">启用后，允许助手在过去的对话中搜索相关信息</string>
+  <string name="assistant_page_group_history_injection">始终注入群聊记录</string>
+  <string name="assistant_page_group_history_injection_desc">开启后，每轮私聊都会注入最近的群聊消息；关闭后，仅当你的消息提到群聊或群成员时自动注入。</string>
   <string name="assistant_page_regex_affecting_scopes">影响范围：</string>
   <string name="assistant_page_regex_desc">定义正则表达式模式，在发送/接收消息前对其进行转换</string>
   <string name="assistant_page_regex_find_regex">查找正则表达式</string>

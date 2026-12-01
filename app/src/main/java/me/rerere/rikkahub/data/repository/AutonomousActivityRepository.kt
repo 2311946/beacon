@@ -6,14 +6,28 @@ import androidx.paging.PagingData
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.db.AppDatabase
 import me.rerere.rikkahub.data.db.dao.ActivityDayCount
+import me.rerere.rikkahub.data.db.dao.AutonomousActivityDAO
 import me.rerere.rikkahub.data.db.entity.AutonomousActivityEntity
 import kotlin.uuid.Uuid
 
-class AutonomousActivityRepository(
-    private val database: AppDatabase,
+class AutonomousActivityRepository internal constructor(
+    private val dao: AutonomousActivityDAO,
+    private val settingsStore: SettingsStore,
 ) {
+    constructor(database: AppDatabase, settingsStore: SettingsStore) : this(
+        database.autonomousActivityDao(), settingsStore,
+    )
+
+    /** 两类活动共用最新助手开关；删除的助手也不能被在途任务补写历史。 */
+    private suspend fun canRecord(assistantId: Uuid): Boolean {
+        settingsStore.awaitLoaded()
+        return settingsStore.settingsFlow.value.assistants
+            .firstOrNull { it.id == assistantId }?.enableActivityRecording == true
+    }
+
     suspend fun record(
         assistantId: Uuid,
         assistantName: String,
@@ -21,7 +35,8 @@ class AutonomousActivityRepository(
         content: String,
         decision: String,
     ) {
-        database.autonomousActivityDao().insert(
+        if (!canRecord(assistantId)) return
+        dao.insert(
             AutonomousActivityEntity(
                 assistantId = assistantId.toString(),
                 assistantName = assistantName,
@@ -43,8 +58,8 @@ class AutonomousActivityRepository(
         conversationId: Uuid? = null,
         messageId: Uuid? = null,
     ) {
-        if (content.isBlank()) return
-        database.autonomousActivityDao().insert(
+        if (content.isBlank() || !canRecord(assistantId)) return
+        dao.insert(
             AutonomousActivityEntity(
                 id = messageId?.let { "status:$assistantId:$it" }
                     ?: Uuid.random().toString(),
@@ -62,7 +77,7 @@ class AutonomousActivityRepository(
     fun observeLatestOrdinaryActivities(assistantIds: List<Uuid>): Flow<Map<Uuid, AutonomousActivityEntity>> {
         val ids = assistantIds.distinct().associateBy { it.toString() }
         if (ids.isEmpty()) return flowOf(emptyMap())
-        return database.autonomousActivityDao().observeLatestOrdinaryActivities(ids.keys.toList()).map { activities ->
+        return dao.observeLatestOrdinaryActivities(ids.keys.toList()).map { activities ->
             activities.mapNotNull { activity ->
                 ids[activity.assistantId]?.let { it to activity }
             }.toMap()
@@ -73,17 +88,17 @@ class AutonomousActivityRepository(
         assistantId: Uuid,
         startInclusive: Long,
         endExclusive: Long,
-    ): Flow<List<AutonomousActivityEntity>> = database.autonomousActivityDao().observeRange(
+    ): Flow<List<AutonomousActivityEntity>> = dao.observeRange(
         assistantId = assistantId.toString(),
         startInclusive = startInclusive,
         endExclusive = endExclusive,
     )
 
     fun observeDayCounts(assistantId: Uuid): Flow<List<ActivityDayCount>> =
-        database.autonomousActivityDao().observeDayCounts(assistantId.toString())
+        dao.observeDayCounts(assistantId.toString())
 
     fun observeActivities(assistantId: Uuid): Flow<PagingData<AutonomousActivityEntity>> = Pager(
         config = PagingConfig(pageSize = 30),
-        pagingSourceFactory = { database.autonomousActivityDao().pagingSource(assistantId.toString()) }
+        pagingSourceFactory = { dao.pagingSource(assistantId.toString()) }
     ).flow
 }

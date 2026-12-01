@@ -78,6 +78,8 @@ class ChatTurnContext(
     val groupSystemPrompt: String = "",
     val memoryRecallQuery: String = "",
     val memoryRecallNowMillis: Long = Clock.System.now().toEpochMilliseconds(),
+    // 本轮固定，实际请求和稳定前缀必须使用同一裁剪范围。
+    val contextMessageLimit: Int = assistant.contextMessageLimit,
 ) {
     // 本轮请求尾部的临时 USER；不写入历史，不受旧历史快照冻结。工具步骤/重试复用。
     val requestContextMessage: UIMessage = createTurnUserContext(currentTimePrompt, chatContext)
@@ -131,6 +133,7 @@ class ChatRequestFactory(
         return ChatTurnContext(
             settings = settings,
             assistant = assistant,
+            contextMessageLimit = settings.requestContextMessageLimit(conversation, assistant),
             model = model,
             providerSetting = provider,
             conversationId = conversation.id,
@@ -161,6 +164,7 @@ class ChatRequestFactory(
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?>,
     ): Pair<AgentRequest, AgentHooks> {
+        val recalledHits = linkedMapOf<String, MemoryRecallHit>()
         val request = AgentRequest(
             provider = usageRecorder.wrap(
                 providerManager.getProviderByType(turn.providerSetting),
@@ -175,7 +179,12 @@ class ChatRequestFactory(
         val hooks = object : AgentHooks {
             override suspend fun prepareStep(messages: List<UIMessage>): StepRequest {
                 Log.i(TAG, "prepareStep: ${turn.model.id}")
-                return buildStep(turn, messages, processingStatus)
+                return buildStep(turn, messages, processingStatus) { hits ->
+                    hits.forEach { hit ->
+                        val key = "${hit.path}\\u0000${hit.version}\\u0000${hit.chunkIndex}\\u0000${hit.content}"
+                        recalledHits.putIfAbsent(key, hit)
+                    }
+                }
             }
 
             override suspend fun previewStep(message: UIMessage, newPartsFrom: Int) =
@@ -203,6 +212,9 @@ class ChatRequestFactory(
                     it.transforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                         .visualTransforms(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                         .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
+                }.let { final ->
+                    if (final.getTools().any { !it.isExecuted }) final
+                    else final.copy(recallSnapshot = encodeMemoryRecallSnapshot(recalledHits.values.toList()))
                 }.also { final ->
                     if (me.rerere.rikkahub.BuildConfig.DEBUG) {
                         val before = message.toText()
@@ -294,6 +306,7 @@ class ChatRequestFactory(
         messages: List<UIMessage>,
         processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
         includeMemoryRecall: Boolean = true,
+        onMemoryRecall: ((List<MemoryRecallHit>) -> Unit)? = null,
     ): StepRequest {
         val assistant = turn.assistant
         // 每个新工具步骤重查 ACTIVE；同一步网络/空回复重试仍复用已构建的请求。
@@ -306,6 +319,7 @@ class ChatRequestFactory(
                 assistant.memoryRetrievalTopK, turn.memoryRecallNowMillis,
             )
         } else emptyList()
+        onMemoryRecall?.invoke(memoryHits)
         val voiceCallActive = turn.isVoiceCallActive()
         val requestMessages = buildList {
             val system = buildString {
@@ -362,7 +376,7 @@ class ChatRequestFactory(
                 add(UIMessage.system(prompt = system).copy(isSynthetic = true))
             }
             val stickerStore = StickerStore.get(context)
-            val imageHistory = messages.limitContext(assistant.contextMessageLimit).map { message ->
+            val imageHistory = messages.limitContext(turn.contextMessageLimit).map { message ->
                 StickerReplyResolver.attachLocalImages(message, stickerStore::isLocalImageForRequest)
             }
             val history = me.rerere.rikkahub.data.ai.transformers.appendMessageDates(imageHistory)
@@ -408,14 +422,14 @@ class ChatRequestFactory(
             turn.settings.modeInjections.toString(), turn.settings.lorebooks.toString(),
             turn.settings.displaySetting.userNickname, turn.workspaceCwd.orEmpty(), turn.stickerPrompt,
             turn.settings.chatImageGeneration.toString(),
-            voiceCallActive.toString(), turn.groupSystemPrompt,
+            voiceCallActive.toString(), turn.groupSystemPrompt, turn.contextMessageLimit.toString(),
             turn.settings.mediaGenerationProviders.flatMap { provider ->
                 provider.models.filter { it.kind == me.rerere.mediagen.model.MediaKind.IMAGE && provider.capabilities(it.kind) != null }.map { it.id }
             }.toString(),
         ).joinToString("\u0000")
         val stableMessages = renderedPrefixes.stabilize(
             "${turn.conversationId}:${turn.assistant.id}", configurationKey,
-            messages.limitContext(assistant.contextMessageLimit), requestMessages,
+            messages.limitContext(turn.contextMessageLimit), requestMessages,
         )
         // 在完整历史（含工具结果）之后追加，不插入工具调用与结果之间。
         return StepRequest(stableMessages + attachMemoryRecall(turn.requestContextMessage, memoryHits), params)

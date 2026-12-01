@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import me.rerere.ai.core.MessageRole
@@ -22,6 +24,41 @@ import org.junit.Test
 class ChatMemoryRecallTest {
     private fun hit(content: String, path: String = "/topics/tea.md") =
         MemoryRecallHit(path, "version", 0, content, 0, 4.0)
+
+    @Test
+    fun `snapshot survives UIMessage JSON persistence round trip`() {
+        val message = UIMessage.assistant("回复").copy(
+            recallSnapshot = encodeMemoryRecallSnapshot(listOf(
+                hit("保留的记忆", "/topics/persist.md").copy(version = "v8", chunkIndex = 3),
+            )),
+        )
+
+        val stored = me.rerere.rikkahub.utils.JsonInstant.encodeToString(message)
+        val loaded = me.rerere.rikkahub.utils.JsonInstant.decodeFromString<UIMessage>(stored)
+
+        assertEquals(message.recallSnapshot, loaded.recallSnapshot)
+        assertEquals("保留的记忆", decodeMemoryRecallSnapshot(loaded.recallSnapshot).single().content)
+    }
+
+    @Test
+    fun `snapshot JSON round trips fragment source and content and deduplicates hits`() {
+        val first = hit("第一段", "/topics/茶.md").copy(version = "v3", chunkIndex = 2)
+        val duplicate = first.copy(score = 10.0)
+        val second = hit("第二段", "/topics/coffee.md").copy(version = "v7", chunkIndex = 0)
+
+        val encoded = encodeMemoryRecallSnapshot(listOf(first, duplicate, second))
+        val decoded = decodeMemoryRecallSnapshot(encoded)
+
+        assertEquals(2, decoded.size)
+        assertEquals("/topics/茶.md", decoded[0].path)
+        assertEquals("v3", decoded[0].version)
+        assertEquals(2, decoded[0].chunk)
+        assertEquals("第一段", decoded[0].content)
+        assertEquals("/topics/coffee.md", decoded[1].path)
+        assertEquals("第二段", decoded[1].content)
+        assertTrue(decodeMemoryRecallSnapshot(null).isEmpty())
+        assertTrue(decodeMemoryRecallSnapshot("not-json").isEmpty())
+    }
 
     @Test
     fun `query comes only from last real user text not assistant tools or synthetic context`() {

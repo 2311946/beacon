@@ -236,6 +236,8 @@ class SettingsStore internal constructor(
     // 启动后第一次写入前是 null，那一次整份写入：读盘时规整过、补出来的值要固定到盘上，不能只留在内存里
     private var persisted: Settings? = null
     private val persistMutex = Mutex()
+    // 即时更新通常只短暂持锁；显式保存期间串行化修改，避免落盘成功后的发布覆盖并发更新。
+    private val mutationMutex = Mutex()
 
     init {
         // 整份设置的 JSON 解码很重，不能放在主线程
@@ -261,25 +263,51 @@ class SettingsStore internal constructor(
     /**
      * 基于最新的设置做修改，返回时修改已经落盘。
      *
-     * [fn] 拿到的一定是最新值，并发的修改不会互相覆盖。修改在调用线程上立即生效（[settingsFlow] 马上能读到），
+     * [fn] 拿到的一定是最新值，并发的修改不会互相覆盖。通常在调用线程上立即生效；
+     * 若有 [updateCommitted] 正在提交，先等待提交结束，再基于最新值修改。
      * 落盘在后台进行，调用方中途被取消也会写完。
      *
      * 没有「传入整份设置」的版本：界面手里的那份可能已经过时，整份写回会盖掉这期间别处的修改。
      */
     suspend fun update(fn: (Settings) -> Settings) {
-        // 加载完成前的修改等真实设置出来再应用。已加载时这里不能挂起：输入框、slider 依赖修改同步生效
+        // 加载前先等真实设置；通常同步发布以支持输入框、slider，显式提交期间则等待后再合并最新值。
         if (state.value.init) awaitLoaded()
-        synchronized(stateLock) {
-            val updated = fn(state.value)
-            if (updated.init) {
-                Log.w(TAG, "Cannot update dummy settings")
-                return
+        mutationMutex.withLock {
+            synchronized(stateLock) {
+                val updated = fn(state.value)
+                if (updated.init) {
+                    Log.w(TAG, "Cannot update dummy settings")
+                    return
+                }
+                // 规整会重建提供商、助手等对象，而界面按引用判断它们有没有变：规整没改动任何东西时保留传入的实例
+                val normalized = updated.normalized()
+                state.value = if (normalized == updated) updated else normalized
             }
-            // 规整会重建提供商、助手等对象，而界面按引用判断它们有没有变：规整没改动任何东西时保留传入的实例
-            val normalized = updated.normalized()
-            state.value = if (normalized == updated) updated else normalized
         }
         persist()
+    }
+
+    /**
+     * 显式保存草稿：基于最新设置合并，落盘成功后才发布到共享内存。
+     * 写入失败不发布候选值，调用方可保留原 baseline 和草稿重试，不需要用旧快照回滚。
+     * 与即时更新共用修改锁；落盘期间的新修改等待，成功后在已提交值上继续合并。
+     * 开始提交后不跟随页面取消，保证磁盘与内存发布成对完成。
+     */
+    internal suspend fun updateCommitted(fn: (Settings) -> Settings) {
+        if (state.value.init) awaitLoaded()
+        mutationMutex.withLock {
+            withContext(NonCancellable + Dispatchers.Default) {
+                persistMutex.withLock {
+                    val updated = fn(state.value)
+                    require(!updated.init) { "Cannot commit dummy settings" }
+                    val normalized = updated.normalized()
+                    val candidate = if (normalized == updated) updated else normalized
+                    dataStore.edit { preferences -> preferences.putSettings(candidate, persisted) }
+                    persisted = candidate
+                    synchronized(stateLock) { state.value = candidate }
+                }
+            }
+        }
     }
 
     // 连续修改只写最新的一份：排队等锁的调用拿到锁时，它的修改多半已经被前一次写盘带上了。
@@ -337,6 +365,10 @@ class SettingsStore internal constructor(
 
     suspend fun updateAssistantWebSearch(assistantId: Uuid, enabled: Boolean) {
         updateAssistant(assistantId) { it.copy(enableWebSearch = enabled) }
+    }
+
+    suspend fun updateAssistantActivityRecording(assistantId: Uuid, enabled: Boolean) {
+        updateAssistant(assistantId) { it.copy(enableActivityRecording = enabled) }
     }
 
     suspend fun updateAssistantMcpServers(assistantId: Uuid, mcpServers: Set<Uuid>) {

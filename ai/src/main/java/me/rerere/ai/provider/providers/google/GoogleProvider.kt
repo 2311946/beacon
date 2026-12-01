@@ -57,6 +57,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.metadataAs
 import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.util.HttpException
+import me.rerere.ai.util.HttpFailureDetails
 import me.rerere.ai.util.KeyRoulette
 import me.rerere.ai.util.configureReferHeaders
 import me.rerere.ai.util.configureSessionHeaders
@@ -223,7 +224,12 @@ class GoogleProvider(
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
-            throw HttpException("Failed to get response: ${response.code} ${response.body?.string()}", response.code)
+            val bodyRaw = response.body?.string()
+            throw HttpException(
+                "Failed to get response: ${response.code} $bodyRaw",
+                response.code,
+                HttpFailureDetails.fromResponse(response, bodyRaw),
+            )
         }
 
         val bodyStr = response.body?.string() ?: ""
@@ -287,7 +293,7 @@ class GoogleProvider(
         fun sendChunks(chunks: Iterable<StreamChunk>) {
             chunks.forEach { chunk ->
                 trySend(chunk).onFailure { e ->
-                    if (!diagnosticMode) Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
+                    if (!diagnosticMode) Log.w(TAG, "onEvent: chunk dropped (${e?.javaClass?.name})")
                 }
             }
         }
@@ -318,15 +324,14 @@ class GoogleProvider(
             ) {
                 var exception = t
 
-                if (!diagnosticMode) t?.printStackTrace()
-                if (!diagnosticMode) println("[onFailure] 发生错误: ${t?.message}")
+                if (!diagnosticMode) Log.w(TAG, "onFailure: ${t?.javaClass?.name}, status=${response?.code}")
 
+                var bodyRaw: String? = null
                 try {
                     if (t == null && response != null) {
-                        val bodyStr = response.body.stringSafe()
-                        if (!bodyStr.isNullOrEmpty()) {
-                            val bodyElement = json.parseToJsonElement(bodyStr)
-                            if (!diagnosticMode) println(bodyElement)
+                        bodyRaw = response.body.stringSafe()
+                        if (!bodyRaw.isNullOrEmpty()) {
+                            val bodyElement = json.parseToJsonElement(bodyRaw)
                             if (bodyElement is JsonObject) {
                                 exception = Exception(
                                     bodyElement["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content
@@ -338,13 +343,14 @@ class GoogleProvider(
                         }
                     }
                 } catch (e: Throwable) {
-                    if (!diagnosticMode) e.printStackTrace()
+                    if (!diagnosticMode) Log.w(TAG, "onFailure: ${e.javaClass.name}, status=${response?.code}")
                     exception = e
                 } finally {
                     if (response != null && !response.isSuccessful) {
                         exception = HttpException(
                             exception?.message ?: "Unknown error: ${response.code}",
-                            response.code
+                            response.code,
+                            HttpFailureDetails.fromResponse(response, bodyRaw),
                         )
                     }
                     close(exception ?: Exception("Stream failed"))

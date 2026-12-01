@@ -49,6 +49,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.metadataAs
 import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.util.HttpException
+import me.rerere.ai.util.HttpFailureDetails
 import me.rerere.ai.util.KeyRoulette
 import me.rerere.ai.util.configureReferHeaders
 import me.rerere.ai.util.configureSessionHeaders
@@ -106,7 +107,12 @@ class ChatCompletionsAPI(
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
-            throw HttpException("Failed to get response: ${response.code} ${response.body?.string()}", response.code)
+            val bodyRaw = response.body?.string()
+            throw HttpException(
+                "Failed to get response: ${response.code} $bodyRaw",
+                response.code,
+                HttpFailureDetails.fromResponse(response, bodyRaw),
+            )
         }
 
         val bodyStr = response.body?.string() ?: ""
@@ -165,7 +171,7 @@ class ChatCompletionsAPI(
         fun sendChunks(chunks: Iterable<StreamChunk>) {
             chunks.forEach { chunk ->
                 trySend(chunk).onFailure { e ->
-                    if (!diagnosticMode) Log.w(TAG, "onEvent: chunk dropped (${e?.message})")
+                    if (!diagnosticMode) Log.w(TAG, "onEvent: chunk dropped (${e?.javaClass?.name})")
                 }
             }
         }
@@ -190,27 +196,24 @@ class ChatCompletionsAPI(
             override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                 var exception = t
 
-                if (!diagnosticMode) t?.printStackTrace()
-                if (!diagnosticMode) println("[onFailure] 发生错误: ${t?.javaClass?.name} ${t?.message} / $response")
+                if (!diagnosticMode) Log.w(TAG, "onFailure: ${t?.javaClass?.name}, status=${response?.code}")
 
                 var bodyRaw: String? = null
                 try {
                     bodyRaw = response?.body?.stringSafe()
                     if (!bodyRaw.isNullOrBlank()) {
                         val bodyElement = Json.parseToJsonElement(bodyRaw)
-                        if (!diagnosticMode) println(bodyElement)
                         exception = bodyElement.parseErrorDetail()
-                        if (!diagnosticMode) Log.i(TAG, "onFailure: $exception")
                     }
                 } catch (e: Throwable) {
-                    if (!diagnosticMode) Log.w(TAG, "onFailure: failed to parse from $bodyRaw")
-                    if (!diagnosticMode) e.printStackTrace()
+                    if (!diagnosticMode) Log.w(TAG, "onFailure: ${e.javaClass.name}, status=${response?.code}")
                     exception = e
                 } finally {
                     if (response != null && !response.isSuccessful) {
                         exception = HttpException(
                             exception?.message ?: "Unknown error: ${response.code}",
-                            response.code
+                            response.code,
+                            HttpFailureDetails.fromResponse(response, bodyRaw),
                         )
                     }
                     close(exception)

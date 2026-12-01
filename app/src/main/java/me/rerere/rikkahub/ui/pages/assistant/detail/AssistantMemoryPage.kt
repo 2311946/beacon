@@ -366,6 +366,16 @@ private fun MemorySettingsTab(
                 supportingContent = { Text(stringResource(R.string.assistant_page_recent_chats_desc)) },
                 headlineContent = { Text(stringResource(R.string.assistant_page_recent_chats)) },
             )
+            switchItem(
+                checked = assistant.forceGroupChatHistoryInjection,
+                onCheckedChange = {
+                    onUpdateAssistant(
+                        assistant.copy(forceGroupChatHistoryInjection = it)
+                    )
+                },
+                supportingContent = { Text(stringResource(R.string.assistant_page_group_history_injection_desc)) },
+                headlineContent = { Text(stringResource(R.string.assistant_page_group_history_injection)) },
+            )
         }
 
         CardGroup {

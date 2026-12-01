@@ -348,5 +348,113 @@ class AssistantStatusReplyTest {
         assertFalse(emptyList<UIMessage>().shouldRecordOrdinaryActivity())
     }
 
+    @Test
+    fun `both marker styles hide every streamed character across Text boundaries`() = runTest {
+        val square = marker.replace('<', '[').replace('>', ']')
+        listOf(marker, square).forEach { suffix ->
+            for (length in 1..suffix.length) {
+                val prefix = suffix.take(length)
+                for (boundary in 0..prefix.length) {
+                    val raw = UIMessage.assistant("").copy(parts = listOf(
+                        UIMessagePart.Text("正文\n${prefix.take(boundary)}"),
+                        UIMessagePart.Text(prefix.drop(boundary)),
+                    ))
+                    val preview = raw.transformAssistantStatusReply(0, false)
+                    assertEquals("$prefix / $boundary", "正文", preview.parts.text())
+                    assertNull(preview.generatedAssistantStatus())
+                    assertEquals("正文\n$prefix", raw.parts.text())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `square status is removed and persisted only as final metadata`() = runTest {
+        val reported = UIMessage.assistant("正文\n[beacon_status]{\"current_status\":\"陪聊🏠\"}[/beacon_status]")
+        assertEquals("正文", reported.transformAssistantStatusReply(0, false).parts.text())
+        val reportedFinal = reported.transformAssistantStatusReply(0, true)
+        assertEquals("正文", reportedFinal.parts.text())
+        assertEquals("陪聊🏠", reportedFinal.generatedAssistantStatus())
+        val square = marker.replace('<', '[').replace('>', ']')
+        for (boundary in 0..square.length) {
+            val metadata = buildJsonObject { put("keep", true) }
+            val raw = UIMessage.assistant("").copy(parts = listOf(
+                UIMessagePart.Text("正文\r\n\r\n${square.take(boundary)}", metadata),
+                UIMessagePart.Text(square.drop(boundary)),
+                UIMessagePart.Text("  \r\n\r\n"),
+            ))
+            val result = raw.transformAssistantStatusReply(0, true)
+            assertEquals("正文\r\n", result.parts.text())
+            assertEquals("看书📖", result.generatedAssistantStatus())
+            assertEquals(metadata, result.parts.first().metadata)
+            assertEquals(3, result.parts.size)
+        }
+        val onlyStatus = UIMessage.assistant(square).transformAssistantStatusReply(0, true)
+        assertEquals("", onlyStatus.parts.text())
+        assertEquals("看书📖", onlyStatus.generatedAssistantStatus())
+    }
+
+    @Test
+    fun `square examples and unrelated text are preserved and short preview prefixes recover`() = runTest {
+        val square = marker.replace('<', '[').replace('>', ']')
+        listOf(
+            "示例：$square", "> $square", "    $square", "\t$square", "`$square`",
+            "```json\n$square\n```", "~~~\n$square\n~~~", "```\n$square",
+            "- ```text\n  $square\n  ```", "前文\n$square\n后文", "前文\n$square 后文",
+            "正文\n[beacon_other]{}[/beacon_other]", "正文\n[beacon_statuX]",
+            "正文\n[生成图片:小鸟]", "正文\n[链接](url)",
+            "正文\n[beacon_status](https://example.test)", "[beacon_status]: https://example.test",
+            "[beacon_status][reference]", "[beacon_status][]",
+        ).forEach { text ->
+            val raw = UIMessage.assistant(text)
+            assertEquals(text, raw.transformAssistantStatusReply(0, false).parts.text())
+            assertEquals(text, raw.transformAssistantStatusReply(0, true).parts.text())
+            assertNull(raw.transformAssistantStatusReply(0, true).generatedAssistantStatus())
+        }
+        listOf("[", "[bea", "<", "<bea").forEach { prefix ->
+            val raw = UIMessage.assistant("正文\n$prefix")
+            assertEquals("正文", raw.transformAssistantStatusReply(0, false).parts.text())
+            assertEquals("正文\n$prefix", raw.transformAssistantStatusReply(0, true).parts.text())
+        }
+        val body = "```text\n$square\n```"
+        val result = UIMessage.assistant("$body\n$square").transformAssistantStatusReply(0, true)
+        assertEquals(body, result.parts.text())
+        assertEquals("看书📖", result.generatedAssistantStatus())
+    }
+
+    @Test
+    fun `square malformed incomplete and mismatched markers never supply status`() = runTest {
+        listOf(
+            "[beacon_", "[beacon_status]", "[beacon_status]{",
+            "[beacon_status]{\"current_status\":null}[/beacon_status]",
+            "[beacon_status]{\"current_status\":\"看书\"}[/beacon_status]",
+            marker.replace("<beacon_status>", "[beacon_status]"),
+            marker.replace("</beacon_status>", "[/beacon_status]"),
+        ).forEach { suffix ->
+            val result = UIMessage.assistant("正文\n$suffix").transformAssistantStatusReply(0, true)
+            assertEquals("正文", result.parts.text())
+            assertNull(result.generatedAssistantStatus())
+        }
+    }
+
+    @Test
+    fun `square markers respect think tools and new parts boundaries`() = runTest {
+        val square = marker.replace('<', '[').replace('>', ']')
+        val tool = UIMessagePart.Tool("call", "search", "{}", listOf(UIMessagePart.Text(square)))
+        val outputOnly = UIMessage.assistant("").copy(parts = listOf(tool))
+        assertEquals(outputOnly, outputOnly.transformAssistantStatusReply(0, true))
+        val historical = UIMessagePart.Text("旧正文\n$square")
+        val raw = UIMessage.assistant("").copy(parts = listOf(historical, UIMessagePart.Text("新正文")))
+        val result = raw.transformAssistantStatusReply(1, true)
+        assertEquals(historical, result.parts.first())
+        assertNull(result.generatedAssistantStatus())
+        assertNull(UIMessage.assistant("<think>分析\n$square")
+            .transformAssistantStatusReply(0, true).generatedAssistantStatus())
+        val final = UIMessage.assistant("<think>分析</think>\n正文\n$square")
+            .transformAssistantStatusReply(0, true)
+        assertEquals("\n正文", final.parts.text())
+        assertEquals("看书📖", final.generatedAssistantStatus())
+    }
+
     private fun List<UIMessagePart>.text(): String = filterIsInstance<UIMessagePart.Text>().joinToString("") { it.text }
 }

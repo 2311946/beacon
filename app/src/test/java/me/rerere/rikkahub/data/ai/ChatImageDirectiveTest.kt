@@ -1,5 +1,10 @@
 package me.rerere.rikkahub.data.ai
 
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -111,6 +116,46 @@ class ChatImageDirectiveTest {
         val paragraph = details.children.filterIsInstance<me.rerere.bettertext.markdown.MarkdownBlock.Paragraph>().single()
         val actual = paragraph.content.filterIsInstance<me.rerere.bettertext.markdown.MarkdownInline.Text>().joinToString("") { it.text }
         assertEquals(description.trim(), actual)
+    }
+
+    @Test
+    fun `adjacent text parts are reconstructed without an invented newline`() {
+        val message = UIMessage(
+            role = MessageRole.ASSISTANT,
+            parts = listOf(
+                UIMessagePart.Text("前文\n[生成图片:"),
+                UIMessagePart.Text("一只猫]\n后文"),
+            ),
+        )
+        assertEquals("前文\n[生成图片:一只猫]\n后文", message.chatImageDirectiveText())
+        assertEquals("一只猫", parseChatImageDirective(message.chatImageDirectiveText())?.prompt)
+    }
+
+    @Test
+    fun `split directive parts are merged for display but non-text parts stay boundaries`() {
+        val split = listOf<UIMessagePart>(
+            UIMessagePart.Text("前文\n[生成图片:"),
+            UIMessagePart.Text("一只猫]"),
+        )
+        val merged = split.mergeSplitChatImageDirectives()
+        assertEquals(1, merged.size)
+        assertEquals("前文\n[生成图片:一只猫]", (merged.single() as UIMessagePart.Text).text)
+
+        val separated = listOf<UIMessagePart>(
+            UIMessagePart.Text("[生成图片:"),
+            UIMessagePart.Image("file:///tmp/ignored"),
+            UIMessagePart.Text("一只猫]"),
+        )
+        assertEquals(separated, separated.mergeSplitChatImageDirectives())
+    }
+
+    @Test
+    fun `split text with unrelated metadata is not merged`() {
+        val parts = listOf(
+            UIMessagePart.Text("[生成图片:", kotlinx.serialization.json.buildJsonObject { put("source", "a") }),
+            UIMessagePart.Text("一只猫]", kotlinx.serialization.json.buildJsonObject { put("source", "b") }),
+        )
+        assertEquals(parts, parts.mergeSplitChatImageDirectives())
     }
 
     @Test

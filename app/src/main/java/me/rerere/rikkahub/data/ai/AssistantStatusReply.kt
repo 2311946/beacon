@@ -17,8 +17,10 @@ current_status 是适用于你当前角色的简短状态，不超过10个 Unico
 """
 
 private const val STATUS_METADATA_KEY = "beacon_current_status"
-private const val STATUS_OPEN = "<beacon_status>"
-private const val STATUS_CLOSE = "</beacon_status>"
+private val statusMarkers = listOf(
+    "<beacon_status>" to "</beacon_status>",
+    "[beacon_status]" to "[/beacon_status]",
+)
 private val statusFence = Regex("^ {0,3}(?:(?:[-+*]|[0-9]{1,9}[.)]) +)?(`{3,}|~{3,})(.*)$")
 private val statusThinkTag = Regex("</?(?:think|thinking|analysis)\\s*>", RegexOption.IGNORE_CASE)
 
@@ -57,7 +59,7 @@ internal suspend fun UIMessage.transformAssistantStatusReply(
         val unfinishedThinking = raw.parts.filterIsInstance<UIMessagePart.Text>()
             .joinToString("") { it.text }.hasUnclosedStatusThinking()
         val thinking = messages.transformThinkTags(Clock.System.now(), generationFinished).single()
-        val (stripped, status) = thinking.stripAssistantStatusSuffix()
+        val (stripped, status) = thinking.stripAssistantStatusSuffix(hideShortPrefix = !generationFinished)
         var result = outputTransform(listOf(stripped)).single()
         if (generationFinished && !unfinishedThinking && status != null) {
             val target = result.parts.indexOfLast { it is UIMessagePart.Text }
@@ -79,13 +81,13 @@ internal suspend fun UIMessage.transformAssistantStatusReply(
 private data class StatusSuffix(val from: Int, val status: String?)
 
 /** 仅拼接相邻 Text，不跨越工具、图片或 Reasoning，也不改变 parts 的形状及其 metadata。 */
-private fun UIMessage.stripAssistantStatusSuffix(): Pair<UIMessage, String?> {
+private fun UIMessage.stripAssistantStatusSuffix(hideShortPrefix: Boolean): Pair<UIMessage, String?> {
     val lastText = parts.indexOfLast { it is UIMessagePart.Text }
     if (lastText < 0) return this to null
     var firstText = lastText
     while (firstText > 0 && parts[firstText - 1] is UIMessagePart.Text) firstText--
     val text = parts.subList(firstText, lastText + 1).joinToString("") { (it as UIMessagePart.Text).text }
-    val suffix = text.statusSuffix() ?: return this to null
+    val suffix = text.statusSuffix(hideShortPrefix) ?: return this to null
     var offset = 0
     return copy(parts = parts.mapIndexed { index, part ->
         if (index in firstText..lastText && part is UIMessagePart.Text) {
@@ -96,7 +98,7 @@ private fun UIMessage.stripAssistantStatusSuffix(): Pair<UIMessage, String?> {
     }) to suffix.status
 }
 
-private fun String.statusSuffix(): StatusSuffix? {
+private fun String.statusSuffix(hideShortPrefix: Boolean): StatusSuffix? {
     var fenceChar: Char? = null
     var fenceLength = 0
     var thinkingDepth = 0
@@ -116,18 +118,26 @@ private fun String.statusSuffix(): StatusSuffix? {
         } else if (fenceChar == null) {
             // 不接受缩进代码、引用、行内示例或标签后还有正文的情况。
             val candidate = line.trimEnd()
-            if (thinkingDepth == 0 && offset + candidate.length == end && candidate.startsWith("<beacon_")) {
-                val complete = candidate.startsWith(STATUS_OPEN) && candidate.endsWith(STATUS_CLOSE)
-                val partial = STATUS_OPEN.startsWith(candidate) ||
-                    (candidate.startsWith(STATUS_OPEN) && !candidate.contains(STATUS_CLOSE))
-                if (complete || partial) {
-                    val status = if (complete) parseReplyStatus(candidate.substring(
-                        STATUS_OPEN.length, candidate.length - STATUS_CLOSE.length,
-                    )) else null
-                    var from = offset
-                    if (from > 0 && this[from - 1] == '\n') from--
-                    if (from > 0 && this[from - 1] == '\r') from--
-                    return StatusSuffix(from, status)
+            if (thinkingDepth == 0 && offset + candidate.length == end && candidate.isNotEmpty()) {
+                for ((open, close) in statusMarkers) {
+                    // 流式时连尚未辨明的单个 [ / < 也暂缓展示；若后续不是协议，下一帧恢复。
+                    // 最终保留普通短前缀，避免吞掉用户可见的 Markdown 或 XML 文本。
+                    if (!hideShortPrefix && !candidate.startsWith(open.take("<beacon_".length))) continue
+                    if (open.startsWith("[") && candidate.startsWith(open) &&
+                        candidate.substring(open.length).trimStart().firstOrNull() in setOf('(', ':', '[')
+                    ) continue // 同名 Markdown 链接、引用定义和引用式链接不是状态协议。
+                    val complete = candidate.startsWith(open) && candidate.endsWith(close)
+                    val partial = open.startsWith(candidate) ||
+                        (candidate.startsWith(open) && !candidate.contains(close))
+                    if (complete || partial) {
+                        val status = if (complete) parseReplyStatus(candidate.substring(
+                            open.length, candidate.length - close.length,
+                        )) else null
+                        var from = offset
+                        if (from > 0 && this[from - 1] == '\n') from--
+                        if (from > 0 && this[from - 1] == '\r') from--
+                        return StatusSuffix(from, status)
+                    }
                 }
             }
             statusThinkTag.findAll(line).forEach { tag ->

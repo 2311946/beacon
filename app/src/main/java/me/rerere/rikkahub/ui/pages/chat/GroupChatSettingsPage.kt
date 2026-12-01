@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.BasicAlertDialog
 import me.rerere.rikkahub.data.model.validGroupSummaryStages
 import androidx.compose.foundation.selection.selectable
@@ -89,7 +91,23 @@ fun GroupChatSettingsPage(
     val current = vm.draftGroup
     val isGlobal = vm.isGlobal
     val config = if (isGlobal) vm.draftDefaults else current?.resolved(settings.groupChatDefaults) ?: settings.groupChatDefaults
-    val chatContextCount = normalizeChatContextCount(config.singleChatContextCount)
+    var groupPrivateContextDraft by rememberSaveable(groupId) { mutableStateOf<String?>(null) }
+    var privateGroupContextDraft by rememberSaveable(groupId) { mutableStateOf<String?>(null) }
+    var groupMessageLimitDraft by rememberSaveable(groupId) { mutableStateOf<String?>(null) }
+    val groupPrivateContextInput = groupPrivateContextDraft ?: normalizeChatContextCount(config.groupPrivateChatContextCount).toString()
+    val privateGroupContextInput = privateGroupContextDraft ?: normalizeChatContextCount(config.privateGroupChatContextCount).toString()
+    val groupMessageLimitInput = groupMessageLimitDraft ?: config.groupMessageContextLimit.coerceIn(0, 200).toString()
+    val groupPrivateContextValue = groupPrivateContextInput.toIntOrNull()?.takeIf { it in 1..50 }
+    val privateGroupContextValue = privateGroupContextInput.toIntOrNull()?.takeIf { it in 1..50 }
+    val groupMessageLimitValue = groupMessageLimitInput.toIntOrNull()?.takeIf { it in 0..200 }
+    val contextInputsValid = groupPrivateContextValue != null && privateGroupContextValue != null && groupMessageLimitValue != null
+    val hasContextDraft = groupPrivateContextDraft != null || privateGroupContextDraft != null || groupMessageLimitDraft != null
+    val dirty = vm.dirty || hasContextDraft
+    val clearContextDrafts = {
+        groupPrivateContextDraft = null
+        privateGroupContextDraft = null
+        groupMessageLimitDraft = null
+    }
     val summaryThreshold = config.autoSummaryMessageThreshold.coerceIn(40, 300)
     val summaryKeepMaximum = minOf(50, summaryThreshold - 1)
     val summaryKeepRecent = config.summaryKeepRecentMessages.coerceIn(0, summaryKeepMaximum)
@@ -99,18 +117,25 @@ fun GroupChatSettingsPage(
     val context = LocalContext.current
     val requestExit = {
         if (!vm.saving) {
-            if (vm.dirty) showUnsavedDialog = true else nav.popBackStack()
+            if (dirty) showUnsavedDialog = true else nav.popBackStack()
         }
         Unit
     }
     val save: (Boolean) -> Unit = { exit ->
-        vm.save {
-            Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
-            showUnsavedDialog = false
-            if (exit) nav.popBackStack()
+        if (vm.ready && !vm.saving && groupPrivateContextValue != null && privateGroupContextValue != null && groupMessageLimitValue != null) {
+            // 只提交编辑过的输入，避免把仍在继承的字段写成群级覆盖。
+            if (groupPrivateContextDraft != null) vm.setGroupPrivateChatContextCount(groupPrivateContextValue)
+            if (privateGroupContextDraft != null) vm.setPrivateGroupChatContextCount(privateGroupContextValue)
+            if (groupMessageLimitDraft != null) vm.setGroupMessageContextLimit(groupMessageLimitValue)
+            vm.save {
+                clearContextDrafts()
+                Toast.makeText(context, "已保存", Toast.LENGTH_SHORT).show()
+                showUnsavedDialog = false
+                if (exit) nav.popBackStack()
+            }
         }
     }
-    BackHandler(enabled = vm.dirty || vm.saving) { requestExit() }
+    BackHandler(enabled = dirty || vm.saving) { requestExit() }
 
     Scaffold(
         topBar = {
@@ -134,8 +159,11 @@ fun GroupChatSettingsPage(
             Surface {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)) {
                     vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    Text(if (vm.dirty) "有未保存的修改" else "设置未修改", style = MaterialTheme.typography.bodySmall)
-                    Button(onClick = { save(false) }, enabled = vm.ready && !vm.saving && (isGlobal || current != null),
+                    Text(if (dirty) "有未保存的修改" else "设置未修改", style = MaterialTheme.typography.bodySmall)
+                    if (!contextInputsValid) {
+                        Text("请先填写有效的上下文条数后再保存", color = MaterialTheme.colorScheme.error)
+                    }
+                    Button(onClick = { save(false) }, enabled = vm.ready && !vm.saving && contextInputsValid && (isGlobal || current != null),
                         modifier = Modifier.fillMaxWidth()) {
                         Text(if (vm.saving) "保存中…" else "保存")
                     }
@@ -199,9 +227,12 @@ fun GroupChatSettingsPage(
                     )
                     if (!isGlobal) {
                         item(
-                            onClick = if (vm.saving) null else vm::resetAllToDefaults,
+                            onClick = if (vm.saving) null else ({
+                                vm.resetAllToDefaults()
+                                clearContextDrafts()
+                            }),
                             headlineContent = { Text("全部恢复全局默认") },
-                            supportingContent = { Text("仅将发言策略、自动接话轮数、间隔、上下文互通、自动总结及群聊提示词恢复继承，不修改群名、头像、成员或禁言设置；保存后生效。") },
+                            supportingContent = { Text("仅将发言策略、自动接话轮数、间隔、上下文互通、本群历史上限、自动总结及群聊提示词恢复继承，不修改群名、头像、成员或禁言设置；保存后生效。") },
                         )
                     }
                 }
@@ -257,26 +288,79 @@ fun GroupChatSettingsPage(
                         )
                         Text("仅在轮数大于 1 时生效", style = MaterialTheme.typography.bodySmall)
                     }
-                    formItem(headlineContent = { Text("单聊/群聊上下文互通") }) {
+                    formItem(headlineContent = { Text("群聊读取私聊背景条数") }) {
                         if (!isGlobal) {
                             OverrideStatus(
-                                inherited = current?.singleChatContextCountOverride == null,
-                                onReset = vm::resetSingleChatContextCount,
-                                onCustomize = { vm.setSingleChatContextCount(chatContextCount) },
+                                inherited = current?.groupPrivateChatContextCountOverride == null && groupPrivateContextDraft == null,
+                                onReset = {
+                                    vm.resetGroupPrivateChatContextCount()
+                                    groupPrivateContextDraft = null
+                                },
+                                onCustomize = { vm.setGroupPrivateChatContextCount(normalizeChatContextCount(config.groupPrivateChatContextCount)) },
+                                enabled = !vm.saving,
                             )
                         }
-                        Text(
-                            text = "每处读取最近 $chatContextCount 条消息",
-                            style = MaterialTheme.typography.bodyMedium,
+                        OutlinedTextField(
+                            value = groupPrivateContextInput,
+                            onValueChange = { groupPrivateContextDraft = it },
+                            label = { Text("消息条数（1–50）") },
+                            supportingText = { Text(if (groupPrivateContextValue == null) "请输入 1–50 的整数，不可留空" else "群聊读取当前发言角色与你的私聊最近消息。修改后点击保存生效。") },
+                            isError = groupPrivateContextValue == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            enabled = !vm.saving,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        Slider(
-                            value = chatContextCount.toFloat(),
-                            onValueChange = { vm.setSingleChatContextCount(it.toInt()) },
-                            valueRange = 1f..10f,
-                            steps = 8,
+                    }
+                    formItem(headlineContent = { Text("私聊读取群聊背景条数") }) {
+                        if (!isGlobal) {
+                            OverrideStatus(
+                                inherited = current?.privateGroupChatContextCountOverride == null && privateGroupContextDraft == null,
+                                onReset = {
+                                    vm.resetPrivateGroupChatContextCount()
+                                    privateGroupContextDraft = null
+                                },
+                                onCustomize = { vm.setPrivateGroupChatContextCount(normalizeChatContextCount(config.privateGroupChatContextCount)) },
+                                enabled = !vm.saving,
+                            )
+                        }
+                        OutlinedTextField(
+                            value = privateGroupContextInput,
+                            onValueChange = { privateGroupContextDraft = it },
+                            label = { Text("每群消息条数（1–50）") },
+                            supportingText = { Text(if (privateGroupContextValue == null) "请输入 1–50 的整数，不可留空" else "私聊从该角色参与的每个群读取最近消息。修改后点击保存生效。") },
+                            isError = privateGroupContextValue == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            enabled = !vm.saving,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    formItem(headlineContent = { Text("本群历史消息上下文上限") }) {
+                        if (!isGlobal) {
+                            OverrideStatus(
+                                inherited = current?.groupMessageContextLimitOverride == null && groupMessageLimitDraft == null,
+                                onReset = {
+                                    vm.resetGroupMessageContextLimit()
+                                    groupMessageLimitDraft = null
+                                },
+                                onCustomize = { vm.setGroupMessageContextLimit(config.groupMessageContextLimit.coerceIn(0, 200)) },
+                                enabled = !vm.saving,
+                            )
+                        }
+                        OutlinedTextField(
+                            value = groupMessageLimitInput,
+                            onValueChange = { groupMessageLimitDraft = it },
+                            label = { Text("本群消息条数（0–200）") },
+                            supportingText = { Text(if (groupMessageLimitValue == null) "请输入 0–200 的整数，不可留空" else "0 表示跟随当前发言助手的上下文消息上限。修改后点击保存生效。") },
+                            isError = groupMessageLimitValue == null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            enabled = !vm.saving,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
-                            text = "群聊读取该角色与你的私聊最近 $chatContextCount 条消息；单聊从该角色参与的每个群读取最近 $chatContextCount 条消息。修改后需点击保存生效。",
+                            text = "仅裁剪发送给模型的本群历史，沿用阶梯裁剪以保持前缀稳定，并非每次恰好发送该条数；总结检查点额外保留，工具依赖可能补齐。不限制额外私聊背景，不删除聊天记录。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -510,12 +594,16 @@ fun GroupChatSettingsPage(
             title = { Text("未保存的修改") },
             text = { Column {
                 Text("设置已修改但未保存，是否保存？")
+                if (!contextInputsValid) {
+                    Text("上下文条数无效，请返回页面修正，或放弃修改。", color = MaterialTheme.colorScheme.error)
+                }
                 vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             } },
-            confirmButton = { TextButton(enabled = !vm.saving, onClick = { save(true) }) { Text("保存") } },
+            confirmButton = { TextButton(enabled = !vm.saving && contextInputsValid, onClick = { save(true) }) { Text("保存") } },
             dismissButton = {
                 TextButton(enabled = !vm.saving, onClick = {
                     vm.discard()
+                    clearContextDrafts()
                     showUnsavedDialog = false
                     nav.popBackStack()
                 }) { Text("放弃") }

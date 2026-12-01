@@ -175,6 +175,43 @@ class SettingsFieldsTest {
     }
 
     @Test
+    fun `新助手和缺少活动记录字段的旧 JSON 默认开启记录`() {
+        assertEquals(true, Assistant().enableActivityRecording)
+        assertEquals(true, JsonInstant.decodeFromString<Assistant>("{}").enableActivityRecording)
+        val legacy = JsonInstant.decodeFromString<Assistant>(
+            """{"name":"已有助手","enableCalendar":true,"allowAiModifySettings":false}"""
+        )
+        assertEquals(true, legacy.enableActivityRecording)
+        assertEquals("已有助手", legacy.name)
+        assertEquals(true, legacy.enableCalendar)
+        assertFalse(legacy.allowAiModifySettings)
+
+        val preferences = mutablePreferencesOf(
+            SettingsStore.ASSISTANTS to """[{"id":"00000000-0000-0000-0000-000000000020","name":"旧助手"}]"""
+        )
+        assertEquals(true, preferences.toSettings().assistants.single().enableActivityRecording)
+    }
+
+    @Test
+    fun `活动记录关闭经 JSON 和 Preferences 设置序列化往返保持不变`() {
+        val disabled = Assistant(name = "关闭记录", enableCalendar = true, enableActivityRecording = false)
+        val enabled = Assistant(name = "保留记录")
+        assertEquals(disabled, JsonInstant.decodeFromString<Assistant>(JsonInstant.encodeToString(disabled)))
+        val settings = SAMPLE.copy(assistantId = disabled.id, assistants = listOf(disabled, enabled))
+        val preferences = mutablePreferencesOf().apply { putSettings(settings) }
+        val restored = preferences.toSettings()
+        assertEquals(settings, restored)
+        assertEquals(listOf(false, true), restored.assistants.map { it.enableActivityRecording })
+
+        val reenabled = restored.copy(assistants = listOf(disabled.copy(enableActivityRecording = true), enabled))
+        preferences.putSettings(reenabled, persisted = restored)
+        assertEquals(reenabled, preferences.toSettings())
+        preferences.putSettings(restored, persisted = reenabled)
+        assertEquals(restored, preferences.toSettings())
+        assertFalse(preferences.toSettings().assistants.first().enableActivityRecording)
+    }
+
+    @Test
     fun `memory retrieval top k defaults to six for new and legacy assistants`() {
         assertEquals(6, Assistant().memoryRetrievalTopK)
         assertEquals(6, JsonInstant.decodeFromString<Assistant>("{}").memoryRetrievalTopK)
@@ -452,7 +489,126 @@ class SettingsFieldsTest {
         val defaults = GroupChatDefaults(autoChatRounds = 3, autoModeDelay = 4)
         assertEquals(3, restored.resolved(defaults).autoChatRounds)
         assertEquals(4, restored.resolved(defaults).autoModeDelay)
-        assertEquals(9, restored.resolved(defaults).singleChatContextCount)
+        assertEquals(9, restored.resolved(defaults).groupPrivateChatContextCount)
+        assertEquals(9, restored.resolved(defaults).privateGroupChatContextCount)
+        assertEquals(0, restored.resolved(defaults).groupMessageContextLimit)
+    }
+
+    @Test
+    fun `群上下文三字段经 Preferences 往返并逐项更新互不覆盖`() {
+        val inherited = GroupChat(id = id(41), name = "继承全局")
+        val explicit = GroupChat(id = id(42), name = "独立覆盖",
+            groupPrivateChatContextCountOverride = 2, privateGroupChatContextCountOverride = 9,
+            groupMessageContextLimitOverride = 0)
+        val selected = SAMPLE.copy(groupChats = listOf(inherited, explicit),
+            groupChatDefaults = GroupChatDefaults(groupPrivateChatContextCount = 7,
+                privateGroupChatContextCount = 3, groupMessageContextLimit = 120))
+        val preferences = mutablePreferencesOf().apply { putSettings(selected) }
+        var restored = preferences.toSettings()
+        assertEquals(selected, restored)
+        assertEquals(selected.groupChatDefaults, restored.groupChats.first().resolved(restored.groupChatDefaults))
+        assertEquals(0, restored.groupChats.last().resolved(restored.groupChatDefaults).groupMessageContextLimit)
+
+        listOf(
+            explicit.copy(groupPrivateChatContextCountOverride = 4),
+            explicit.copy(privateGroupChatContextCountOverride = 6),
+            explicit.copy(groupMessageContextLimitOverride = 180),
+            explicit.copy(groupPrivateChatContextCountOverride = null),
+            explicit.copy(privateGroupChatContextCountOverride = null),
+            explicit.copy(groupMessageContextLimitOverride = null),
+        ).forEach { group ->
+            val updated = restored.copy(groupChats = listOf(inherited, group))
+            preferences.putSettings(updated, persisted = restored)
+            restored = preferences.toSettings()
+            assertEquals(updated, restored)
+            assertEquals(inherited, restored.groupChats.first())
+            assertEquals(selected.groupChatDefaults, restored.groupChatDefaults)
+        }
+        listOf(
+            selected.groupChatDefaults.copy(groupPrivateChatContextCount = 10),
+            selected.groupChatDefaults.copy(privateGroupChatContextCount = 1),
+            selected.groupChatDefaults.copy(groupMessageContextLimit = 0),
+        ).forEach { defaults ->
+            val updated = restored.copy(groupChatDefaults = defaults)
+            preferences.putSettings(updated, persisted = restored)
+            restored = preferences.toSettings()
+            assertEquals(updated, restored)
+            assertEquals(defaults, restored.groupChats.first().resolved(defaults))
+        }
+    }
+
+    @Test
+    fun `双向互通五十条经 Preferences 增量保存和整份重写保持不变`() {
+        val inherited = GroupChat(id = id(41), name = "继承全局")
+        val explicit = GroupChat(id = id(42), name = "独立覆盖",
+            groupPrivateChatContextCountOverride = 3, privateGroupChatContextCountOverride = 7)
+        val initial = SAMPLE.copy(groupChats = listOf(inherited, explicit))
+        val preferences = mutablePreferencesOf().apply { putSettings(initial) }
+        val persisted = preferences.toSettings()
+        val updated = persisted.copy(
+            groupChatDefaults = persisted.groupChatDefaults.copy(
+                groupPrivateChatContextCount = 50, privateGroupChatContextCount = 50),
+            groupChats = listOf(inherited, explicit.copy(
+                groupPrivateChatContextCountOverride = 50, privateGroupChatContextCountOverride = 50)),
+        )
+        preferences.putSettings(updated, persisted = persisted)
+        val restored = preferences.toSettings()
+        assertEquals(updated, restored)
+        preferences.putSettings(restored)
+        val rewritten = preferences.toSettings()
+        assertEquals(updated.groupChatDefaults, rewritten.groupChatDefaults)
+        assertEquals(updated.groupChats, rewritten.groupChats)
+        listOf(restored, rewritten).forEach { settings ->
+            assertEquals(50, settings.groupChatDefaults.groupPrivateChatContextCount)
+            assertEquals(50, settings.groupChatDefaults.privateGroupChatContextCount)
+            settings.groupChats.forEach { group ->
+                val resolved = group.resolved(settings.groupChatDefaults)
+                assertEquals(50, resolved.groupPrivateChatContextCount)
+                assertEquals(50, resolved.privateGroupChatContextCount)
+            }
+        }
+    }
+
+    @Test
+    fun `旧 Preferences 上下文迁移并重置继承后保存不复活旧覆盖`() {
+        val preferences = mutablePreferencesOf(
+            SettingsStore.GROUP_CHATS to """[{"id":"00000000-0000-0000-0000-000000000040","singleChatContextCount":9},{"id":"00000000-0000-0000-0000-000000000041","singleChatContextCount":9,"singleChatContextCountOverride":3},{"id":"00000000-0000-0000-0000-000000000042","singleChatContextCount":9,"singleChatContextCountOverride":null}]""",
+            SettingsStore.GROUP_CHAT_DEFAULTS to """{"singleChatContextCount":7}""",
+        )
+        val migrated = preferences.toSettings()
+        assertEquals(7, migrated.groupChatDefaults.groupPrivateChatContextCount)
+        assertEquals(7, migrated.groupChatDefaults.privateGroupChatContextCount)
+        assertEquals(0, migrated.groupChatDefaults.groupMessageContextLimit)
+        assertEquals(listOf(9, 3, null), migrated.groupChats.map { it.groupPrivateChatContextCountOverride })
+        assertEquals(listOf(9, 3, null), migrated.groupChats.map { it.privateGroupChatContextCountOverride })
+        assertEquals(migrated.groupChatDefaults.copy(legacySingleChatContextCount = null),
+            migrated.groupChats.last().resolved(migrated.groupChatDefaults))
+        val reset = migrated.copy(groupChats = migrated.groupChats.map { it.copy(
+            groupPrivateChatContextCountOverride = null, privateGroupChatContextCountOverride = null,
+            groupMessageContextLimitOverride = null) }, groupChatDefaults = migrated.groupChatDefaults.copy(
+            groupPrivateChatContextCount = 2, privateGroupChatContextCount = 8, groupMessageContextLimit = 150))
+        preferences.putSettings(reset, persisted = migrated)
+        val restored = preferences.toSettings()
+        assertEquals(reset, restored)
+        restored.groupChats.forEach { group ->
+            assertEquals(9, group.legacySingleChatContextCount)
+            assertEquals(restored.groupChatDefaults.copy(legacySingleChatContextCount = null),
+                group.resolved(restored.groupChatDefaults))
+        }
+        preferences.putSettings(restored)
+        // 整份重写会序列化内置提供商，重解码后其运行时描述实例不参与本测试的群配置断言。
+        val fullyRewritten = preferences.toSettings()
+        assertEquals(restored.groupChats, fullyRewritten.groupChats)
+        assertEquals(restored.groupChatDefaults, fullyRewritten.groupChatDefaults)
+        val changed = fullyRewritten.copy(groupChatDefaults = fullyRewritten.groupChatDefaults.copy(
+            groupPrivateChatContextCount = 6, privateGroupChatContextCount = 4, groupMessageContextLimit = 0))
+        preferences.putSettings(changed, persisted = fullyRewritten)
+        val reloaded = preferences.toSettings()
+        assertEquals(changed, reloaded)
+        reloaded.groupChats.forEach {
+            assertEquals(changed.groupChatDefaults.copy(legacySingleChatContextCount = null),
+                it.resolved(reloaded.groupChatDefaults))
+        }
     }
 
     @Test

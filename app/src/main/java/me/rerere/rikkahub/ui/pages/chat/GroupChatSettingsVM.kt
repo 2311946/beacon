@@ -143,7 +143,7 @@ class GroupChatSettingsVM(
                 if (!isGlobal) require(!draft?.name?.trim().isNullOrEmpty()) { "群名称不能为空" }
                 var savedGroup: GroupChat? = null
                 var savedDefaults = defaults
-                settingsStore.update { latest ->
+                settingsStore.updateCommitted { latest ->
                     if (isGlobal) {
                         savedDefaults = mergeGroupDefaultsDraft(latest.groupChatDefaults, baselineDefaults, defaults)
                         latest.copy(groupChatDefaults = savedDefaults)
@@ -241,11 +241,22 @@ class GroupChatSettingsVM(
         else update { it.copy(autoChatRoundsOverride = value) }
     }
 
-    /** 群聊读取该角色私聊 N 条，单聊从该角色参与的每个群读取 N 条。 */
-    fun setSingleChatContextCount(count: Int) {
+    fun setGroupPrivateChatContextCount(count: Int) {
         val value = normalizeChatContextCount(count)
-        if (isGlobal) updateDefaults { it.copy(singleChatContextCount = value) }
-        else update { it.copy(singleChatContextCountOverride = value) }
+        if (isGlobal) updateDefaults { it.copy(groupPrivateChatContextCount = value) }
+        else update { it.copy(groupPrivateChatContextCountOverride = value) }
+    }
+
+    fun setPrivateGroupChatContextCount(count: Int) {
+        val value = normalizeChatContextCount(count)
+        if (isGlobal) updateDefaults { it.copy(privateGroupChatContextCount = value) }
+        else update { it.copy(privateGroupChatContextCountOverride = value) }
+    }
+
+    fun setGroupMessageContextLimit(count: Int) {
+        val value = me.rerere.rikkahub.data.model.normalizeGroupMessageContextLimit(count)
+        if (isGlobal) updateDefaults { it.copy(groupMessageContextLimit = value) }
+        else update { it.copy(groupMessageContextLimitOverride = value) }
     }
 
     fun setAutoSummaryEnabled(enabled: Boolean) {
@@ -299,7 +310,11 @@ class GroupChatSettingsVM(
 
     fun resetAutoDelay() = update { it.copy(autoModeDelayOverride = null) }
 
-    fun resetSingleChatContextCount() = update { it.copy(singleChatContextCountOverride = null) }
+    fun resetGroupPrivateChatContextCount() = update { it.copy(groupPrivateChatContextCountOverride = null) }
+
+    fun resetPrivateGroupChatContextCount() = update { it.copy(privateGroupChatContextCountOverride = null) }
+
+    fun resetGroupMessageContextLimit() = update { it.copy(groupMessageContextLimitOverride = null) }
 
     fun resetAllToDefaults() {
         if (isGlobal) {
@@ -310,7 +325,9 @@ class GroupChatSettingsVM(
                     activationStrategyOverride = null,
                     autoChatRoundsOverride = null,
                     autoModeDelayOverride = null,
-                    singleChatContextCountOverride = null,
+                    groupPrivateChatContextCountOverride = null,
+                    privateGroupChatContextCountOverride = null,
+                    groupMessageContextLimitOverride = null,
                     systemPromptOverride = null,
                     autoSummaryEnabledOverride = null,
                     autoSummaryMessageThresholdOverride = null,

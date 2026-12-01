@@ -154,7 +154,13 @@ fun AssistantPage(vm: AssistantVM = koinViewModel()) {
                     val newAssistants = settings.assistants.toMutableList().apply {
                         add(to.index, removeAt(from.index))
                     }
-                    vm.updateSettings { it.copy(assistants = newAssistants) }
+                    vm.updateSettings { latest ->
+                        // 只提交顺序，保留最新助手字段，避免旧列表回滚活动记录开关。
+                        val byId = latest.assistants.associateBy { assistant -> assistant.id }
+                        val orderedIds = newAssistants.map { assistant -> assistant.id }.toSet()
+                        latest.copy(assistants = newAssistants.mapNotNull { assistant -> byId[assistant.id] } +
+                            latest.assistants.filter { assistant -> assistant.id !in orderedIds })
+                    }
                 }
             }
 

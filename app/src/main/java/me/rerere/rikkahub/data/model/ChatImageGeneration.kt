@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.chatImageDirectiveText
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.uuid.Uuid
@@ -73,7 +74,7 @@ fun UIMessage.canManuallyGenerateChatImage(): Boolean =
 
 fun UIMessage.shouldAutoGenerateChatImage(enabled: Boolean): Boolean =
     enabled && role == MessageRole.ASSISTANT && chatImageGenerationState() == null &&
-        ChatImageGeneration.prompt(toText()) != null
+        ChatImageGeneration.prompt(chatImageDirectiveText()) != null
 
 object ChatImageGeneration {
     const val EVENT = "chat_image_generation"

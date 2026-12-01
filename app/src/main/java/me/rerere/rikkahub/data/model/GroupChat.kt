@@ -34,7 +34,14 @@ data class GroupChat(
     val activationStrategyOverride: GroupActivationStrategy? = legacyActivationStrategy,
     val autoModeDelayOverride: Int? = legacyAutoModeDelay,
     val autoChatRoundsOverride: Int? = legacyAutoChatRounds,
-    val singleChatContextCountOverride: Int? = legacySingleChatContextCount,
+    // 兼容已支持全局继承的旧版本：显式 null 不能被更早的旧键覆盖。
+    @SerialName("singleChatContextCountOverride")
+    val legacySingleChatContextCountOverride: Int? = legacySingleChatContextCount,
+    // 旧值迁移为两个方向相同的覆盖值，保持升级前行为。
+    val groupPrivateChatContextCountOverride: Int? = legacySingleChatContextCountOverride,
+    val privateGroupChatContextCountOverride: Int? = legacySingleChatContextCountOverride,
+    // null 继承全局；解析后的 0 才表示跟随当前发言助手。
+    val groupMessageContextLimitOverride: Int? = null,
     val avatar: Avatar = Avatar.Dummy,
     val systemPromptOverride: String? = null, // null 继承全局；空字符串不附加群聊提示词
     val autoSummaryEnabledOverride: Boolean? = null,
@@ -48,7 +55,9 @@ data class GroupChat(
             activationStrategy = activationStrategyOverride ?: defaults.activationStrategy,
             autoChatRounds = (autoChatRoundsOverride ?: defaults.autoChatRounds).coerceIn(1, 10),
             autoModeDelay = (autoModeDelayOverride ?: defaults.autoModeDelay).coerceIn(0, 60),
-            singleChatContextCount = normalizeChatContextCount(singleChatContextCountOverride ?: defaults.singleChatContextCount),
+            groupPrivateChatContextCount = normalizeChatContextCount(groupPrivateChatContextCountOverride ?: defaults.groupPrivateChatContextCount),
+            privateGroupChatContextCount = normalizeChatContextCount(privateGroupChatContextCountOverride ?: defaults.privateGroupChatContextCount),
+            groupMessageContextLimit = normalizeGroupMessageContextLimit(groupMessageContextLimitOverride ?: defaults.groupMessageContextLimit),
             systemPrompt = systemPromptOverride ?: defaults.systemPrompt,
             autoSummaryEnabled = autoSummaryEnabledOverride ?: defaults.autoSummaryEnabled,
             autoSummaryMessageThreshold = summaryThreshold,
@@ -61,7 +70,9 @@ data class GroupChat(
     val activationStrategy: GroupActivationStrategy get() = resolved(GroupChatDefaults()).activationStrategy
     val autoChatRounds: Int get() = resolved(GroupChatDefaults()).autoChatRounds
     val autoModeDelay: Int get() = resolved(GroupChatDefaults()).autoModeDelay
-    val singleChatContextCount: Int get() = resolved(GroupChatDefaults()).singleChatContextCount
+    val groupPrivateChatContextCount: Int get() = resolved(GroupChatDefaults()).groupPrivateChatContextCount
+    val privateGroupChatContextCount: Int get() = resolved(GroupChatDefaults()).privateGroupChatContextCount
+    val groupMessageContextLimit: Int get() = resolved(GroupChatDefaults()).groupMessageContextLimit
 }
 
 const val DEFAULT_GROUP_CHAT_SYSTEM_PROMPT = """回复时使用小说风格，在保留角色原有人设、性格与说话习惯的基础上自然参与群聊。
@@ -73,14 +84,21 @@ data class GroupChatDefaults(
     val activationStrategy: GroupActivationStrategy = GroupActivationStrategy.LIST,
     val autoChatRounds: Int = 2,
     val autoModeDelay: Int = 3, // 自动接话延迟（秒），0=立即
-    val singleChatContextCount: Int = 5, // 单聊/群聊上下文互通条数，范围 1–10
+    @SerialName("singleChatContextCount")
+    val legacySingleChatContextCount: Int? = null,
+    val groupPrivateChatContextCount: Int = legacySingleChatContextCount ?: 5,
+    val privateGroupChatContextCount: Int = legacySingleChatContextCount ?: 5,
+    // 0 跟随发言助手的上下文数量上限；正数覆盖助手设置。
+    val groupMessageContextLimit: Int = 0,
     val systemPrompt: String = DEFAULT_GROUP_CHAT_SYSTEM_PROMPT,
     val autoSummaryEnabled: Boolean = true,
     val autoSummaryMessageThreshold: Int = 80,
     val summaryKeepRecentMessages: Int = 20,
 )
 
-internal fun normalizeChatContextCount(count: Int): Int = if (count <= 0) 5 else count.coerceAtMost(10)
+internal fun normalizeChatContextCount(count: Int): Int = if (count <= 0) 5 else count.coerceAtMost(50)
+
+internal fun normalizeGroupMessageContextLimit(limit: Int): Int = limit.coerceIn(0, 200)
 
 /** 仅合并本页实际修改的字段，保留运行中建立的 conversationId、模型和其他设置。 */
 internal fun mergeGroupSettingsDraft(latest: GroupChat, base: GroupChat, draft: GroupChat): GroupChat = latest.copy(
@@ -91,7 +109,9 @@ internal fun mergeGroupSettingsDraft(latest: GroupChat, base: GroupChat, draft: 
     activationStrategyOverride = if (draft.activationStrategyOverride != base.activationStrategyOverride) draft.activationStrategyOverride else latest.activationStrategyOverride,
     autoChatRoundsOverride = if (draft.autoChatRoundsOverride != base.autoChatRoundsOverride) draft.autoChatRoundsOverride else latest.autoChatRoundsOverride,
     autoModeDelayOverride = if (draft.autoModeDelayOverride != base.autoModeDelayOverride) draft.autoModeDelayOverride else latest.autoModeDelayOverride,
-    singleChatContextCountOverride = if (draft.singleChatContextCountOverride != base.singleChatContextCountOverride) draft.singleChatContextCountOverride else latest.singleChatContextCountOverride,
+    groupPrivateChatContextCountOverride = if (draft.groupPrivateChatContextCountOverride != base.groupPrivateChatContextCountOverride) draft.groupPrivateChatContextCountOverride else latest.groupPrivateChatContextCountOverride,
+    privateGroupChatContextCountOverride = if (draft.privateGroupChatContextCountOverride != base.privateGroupChatContextCountOverride) draft.privateGroupChatContextCountOverride else latest.privateGroupChatContextCountOverride,
+    groupMessageContextLimitOverride = if (draft.groupMessageContextLimitOverride != base.groupMessageContextLimitOverride) draft.groupMessageContextLimitOverride else latest.groupMessageContextLimitOverride,
     systemPromptOverride = if (draft.systemPromptOverride != base.systemPromptOverride) draft.systemPromptOverride else latest.systemPromptOverride,
     autoSummaryEnabledOverride = if (draft.autoSummaryEnabledOverride != base.autoSummaryEnabledOverride) draft.autoSummaryEnabledOverride else latest.autoSummaryEnabledOverride,
     autoSummaryMessageThresholdOverride = if (draft.autoSummaryMessageThresholdOverride != base.autoSummaryMessageThresholdOverride) draft.autoSummaryMessageThresholdOverride else latest.autoSummaryMessageThresholdOverride,
@@ -102,7 +122,9 @@ internal fun mergeGroupDefaultsDraft(latest: GroupChatDefaults, base: GroupChatD
     activationStrategy = if (draft.activationStrategy != base.activationStrategy) draft.activationStrategy else latest.activationStrategy,
     autoChatRounds = if (draft.autoChatRounds != base.autoChatRounds) draft.autoChatRounds else latest.autoChatRounds,
     autoModeDelay = if (draft.autoModeDelay != base.autoModeDelay) draft.autoModeDelay else latest.autoModeDelay,
-    singleChatContextCount = if (draft.singleChatContextCount != base.singleChatContextCount) draft.singleChatContextCount else latest.singleChatContextCount,
+    groupPrivateChatContextCount = if (draft.groupPrivateChatContextCount != base.groupPrivateChatContextCount) draft.groupPrivateChatContextCount else latest.groupPrivateChatContextCount,
+    privateGroupChatContextCount = if (draft.privateGroupChatContextCount != base.privateGroupChatContextCount) draft.privateGroupChatContextCount else latest.privateGroupChatContextCount,
+    groupMessageContextLimit = if (draft.groupMessageContextLimit != base.groupMessageContextLimit) draft.groupMessageContextLimit else latest.groupMessageContextLimit,
     systemPrompt = if (draft.systemPrompt != base.systemPrompt) draft.systemPrompt else latest.systemPrompt,
     autoSummaryEnabled = if (draft.autoSummaryEnabled != base.autoSummaryEnabled) draft.autoSummaryEnabled else latest.autoSummaryEnabled,
     autoSummaryMessageThreshold = if (draft.autoSummaryMessageThreshold != base.autoSummaryMessageThreshold) draft.autoSummaryMessageThreshold else latest.autoSummaryMessageThreshold,

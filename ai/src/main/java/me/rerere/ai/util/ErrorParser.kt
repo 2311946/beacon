@@ -9,7 +9,8 @@ import kotlinx.serialization.json.jsonPrimitive
 
 class HttpException(
     message: String,
-    val statusCode: Int? = null
+    val statusCode: Int? = null,
+    val diagnostics: HttpFailureDetails? = null,
 ) : RuntimeException(message)
 
 fun JsonElement.parseErrorDetail(): HttpException {

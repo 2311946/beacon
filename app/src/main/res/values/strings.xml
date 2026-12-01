@@ -102,6 +102,8 @@
   <string name="assistant_page_quick_messages">Quick Messages</string>
   <string name="assistant_page_recent_chats">Reference Recent Chats</string>
   <string name="assistant_page_recent_chats_desc">When enabled, allows the assistant to search past conversations for relevant information</string>
+  <string name="assistant_page_group_history_injection">Always inject group chat history</string>
+  <string name="assistant_page_group_history_injection_desc">When enabled, injects the latest group chat messages into every private chat turn. When disabled, injects them only when your message mentions group chats or group members.</string>
   <string name="assistant_page_regex_affecting_scopes">Affecting Scopes:</string>
   <string name="assistant_page_regex_desc">Define regex patterns to transform messages before sending/receiving</string>
   <string name="assistant_page_regex_find_regex">Find Regex</string>

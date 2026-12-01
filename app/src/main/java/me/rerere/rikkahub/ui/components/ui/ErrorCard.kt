@@ -18,6 +18,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
@@ -131,6 +139,10 @@ fun ErrorCard(
         error.error.message ?: "Unknown error"
     }
 
+    var detailsExpanded by rememberSaveable(error.id.toString()) { mutableStateOf(false) }
+    val details = error.originalDetails?.displayText()
+    val copyText = if (details != null) "$summary\n\n脱敏原始详情：\n$details" else summary
+
     // 诊断卡保留供阅读和手动关闭，普通错误仍在 5 秒后消失。
     LaunchedEffect(error.id, safeExplanation) {
         if (safeExplanation == null) {
@@ -171,6 +183,19 @@ fun ErrorCard(
                     color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f),
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (details != null) {
+                    TextButton(onClick = { detailsExpanded = !detailsExpanded }) {
+                        Text(if (detailsExpanded) "收起原始详情（已脱敏）" else "查看原始详情（已脱敏）")
+                    }
+                    if (detailsExpanded) {
+                        Text(
+                            text = details,
+                            modifier = Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
                 if (safeExplanation != null && error.diagnosing) {
                     Text(
                         text = "正在用原模型分析（可能产生费用）…",
@@ -209,7 +234,7 @@ fun ErrorCard(
                     scope.launch {
                         clipboard.setClipEntry(
                             ClipEntry(
-                                clipData = ClipData.newPlainText("Error", summary)
+                                clipData = ClipData.newPlainText("Error", copyText)
                             )
                         )
                     }

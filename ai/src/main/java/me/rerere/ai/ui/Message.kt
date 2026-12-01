@@ -34,6 +34,8 @@ data class UIMessage(
     // 这条消息累计请求了多少次模型（多轮工具调用共用同一条消息）
     val stepCount: Int? = null,
     val translation: String? = null,
+    // JSON snapshot of memory fragments injected for this reply; display-only and persisted with the message.
+    val recallSnapshot: String? = null,
     // 压缩检查点：此消息是它之前全部历史的摘要，组装请求时从最后一个检查点开始取
     val isContextCheckpoint: Boolean = false,
     // 请求期间生成的内部消息；该标记仅在内存中使用

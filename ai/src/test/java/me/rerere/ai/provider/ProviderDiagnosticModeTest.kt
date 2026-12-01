@@ -94,7 +94,7 @@ class ProviderDiagnosticModeTest {
         assertEquals("Bearer refreshed", retry?.header("Authorization"))
         assertEquals(listOf(null, "initial"), rejectedTokens)
         assertNull(client.authenticator.authenticate(
-            null, response.newBuilder().priorResponse(response.newBuilder().body(null).build()).build(),
+            null, response.newBuilder().priorResponse(response.newBuilder().body("".toResponseBody()).build()).build(),
         ))
     }
 

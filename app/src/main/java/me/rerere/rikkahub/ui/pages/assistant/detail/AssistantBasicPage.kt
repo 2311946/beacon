@@ -220,6 +220,14 @@ internal fun AssistantBasicContent(
                 headlineContent = { Text("日历行程") },
                 supportingContent = { Text("开启后才会为该角色生成日程；关闭后不再生成，已有日程保留。") },
             )
+            switchItem(
+                checked = assistant.enableActivityRecording,
+                onCheckedChange = vm::updateActivityRecording,
+                headlineContent = { Text("活动记录") },
+                supportingContent = {
+                    Text("关闭后不再新增普通状态和自主唤醒的活动历史；已有历史保留，不影响状态栏显示和自主唤醒执行。")
+                },
+            )
         }
 
         CardGroup {
