@@ -49,6 +49,11 @@ data class Settings(
     val memoryModelReasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
     val imageGenerationModelId: Uuid = Uuid.random(),
     val enableAutoTitle: Boolean = true,
+    val enableAutoCompress: Boolean = true,
+    // 最后一次请求的 prompt token 达到 min(模型窗口, 参考上限) 的此比例时触发
+    val autoCompressThreshold: Float = 0.8f,
+    val autoCompressContextCap: Int = 128_000,
+    val compressionModelId: Uuid? = null,
     val titlePrompt: String = DEFAULT_TITLE_PROMPT,
     val translateModeId: Uuid = Uuid.random(),
     val translatePrompt: String = DEFAULT_TRANSLATION_PROMPT,

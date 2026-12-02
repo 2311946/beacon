@@ -21,16 +21,24 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.rerere.ai.provider.ModelType
+import me.rerere.rikkahub.ui.components.ai.ModelField
+import me.rerere.rikkahub.ui.components.ai.ModelListSheet
+import me.rerere.rikkahub.ui.components.ai.rememberModelListState
 import kotlin.math.roundToInt
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.BackgroundEffectType
 import me.rerere.rikkahub.data.datastore.DisplaySetting
+import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_CONTEXT_CAP_MAX
+import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_CONTEXT_CAP_MIN
+import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_THRESHOLD_RANGE
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
 import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceButtons
 import me.rerere.rikkahub.ui.components.ui.ConnectedChoiceLabel
 import me.rerere.rikkahub.ui.components.ui.switchItem
+import me.rerere.rikkahub.utils.formatNumber
 import me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceBoolean
 import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.utils.plus
@@ -43,6 +51,11 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
     var ttsPlaybackSpeed by remember(settings.defaultTTSPlaybackSpeed) {
         mutableFloatStateOf(settings.defaultTTSPlaybackSpeed)
     }
+    val compressionModel = rememberModelListState(
+        modelId = settings.compressionModelId,
+        providers = settings.providers,
+        type = ModelType.CHAT,
+    )
 
     fun updateDisplaySetting(setting: DisplaySetting) {
         displaySetting = setting
@@ -90,6 +103,66 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                         supportingContent = { Text(stringResource(R.string.setting_display_page_send_on_enter_desc)) },
                         headlineContent = { Text(stringResource(R.string.setting_display_page_send_on_enter_title)) },
                     )
+                }
+            }
+
+            item {
+                CardGroup {
+                    switchItem(
+                        checked = settings.enableAutoCompress,
+                        onCheckedChange = { enabled ->
+                            vm.updateSettings { latest -> latest.copy(enableAutoCompress = enabled) }
+                        },
+                        supportingContent = { Text(stringResource(R.string.setting_general_page_enable_auto_compress_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_general_page_enable_auto_compress)) },
+                    )
+                    formItem(
+                        headlineContent = { Text(stringResource(R.string.setting_general_page_compression_model)) },
+                        supportingContent = { Text(stringResource(R.string.setting_general_page_compression_model_desc)) },
+                    ) {
+                        ModelField(
+                            model = compressionModel.currentModel,
+                            onClick = { compressionModel.open() },
+                            placeholder = stringResource(R.string.setting_general_page_compression_model_follow),
+                            onClear = {
+                                vm.updateSettings { latest -> latest.copy(compressionModelId = null) }
+                            },
+                        )
+                    }
+                    if (settings.enableAutoCompress) {
+                        formItem(
+                            headlineContent = { Text(stringResource(R.string.setting_general_page_auto_compress_threshold)) },
+                            supportingContent = { Text(stringResource(R.string.setting_general_page_auto_compress_threshold_desc)) },
+                            trailingContent = { CardGroupValue("${(settings.autoCompressThreshold * 100).roundToInt()}%") },
+                        ) {
+                            Slider(
+                                value = settings.autoCompressThreshold,
+                                onValueChange = { value ->
+                                    val rounded = (value * 20).roundToInt() / 20f
+                                    vm.updateSettings { latest -> latest.copy(autoCompressThreshold = rounded) }
+                                },
+                                valueRange = AUTO_COMPRESS_THRESHOLD_RANGE,
+                                steps = 8,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        formItem(
+                            headlineContent = { Text(stringResource(R.string.setting_general_page_auto_compress_context_cap)) },
+                            supportingContent = { Text(stringResource(R.string.setting_general_page_auto_compress_context_cap_desc)) },
+                            trailingContent = { CardGroupValue("${settings.autoCompressContextCap.formatNumber()} tokens") },
+                        ) {
+                            Slider(
+                                value = settings.autoCompressContextCap.toFloat(),
+                                onValueChange = { value ->
+                                    val rounded = (value / 16_000).roundToInt() * 16_000
+                                    vm.updateSettings { latest -> latest.copy(autoCompressContextCap = rounded) }
+                                },
+                                valueRange = AUTO_COMPRESS_CONTEXT_CAP_MIN.toFloat()..AUTO_COMPRESS_CONTEXT_CAP_MAX.toFloat(),
+                                steps = 61,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -266,5 +339,9 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
                 }
             }
         }
+    }
+
+    ModelListSheet(state = compressionModel) { model ->
+        vm.updateSettings { latest -> latest.copy(compressionModelId = model.id) }
     }
 }

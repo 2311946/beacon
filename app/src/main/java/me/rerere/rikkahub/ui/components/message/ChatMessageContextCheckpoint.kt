@@ -47,7 +47,7 @@ fun ChatMessageContextCheckpoint(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+    var expanded by rememberSaveable(message.id.toString()) { mutableStateOf(false) }
 
     Column(
         modifier = modifier.fillMaxWidth(),

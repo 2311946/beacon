@@ -30,6 +30,7 @@ data class Assistant(
     val enableMemory: Boolean = false,
     val useGlobalMemory: Boolean = false, // 使用全局共享记忆而非助手隔离记忆
     val memoryRetrievalTopK: Int = 6, // 每次最多召回的记忆条数，助手策略，不随查看的记忆库切换
+    val memoryRecallMinScore: Double = 0.35, // 归一化相关度下限，范围 0..1
     val autoConsolidateMemory: Boolean = true, // 对话停下来后在后台自动整理记忆; 关闭后只能手动整理
     val enableRecentChatsReference: Boolean = false,
     val forceGroupChatHistoryInjection: Boolean = false,
@@ -60,6 +61,9 @@ data class Assistant(
 )
 
 fun normalizeMemoryRetrievalTopK(value: Int): Int = value.coerceIn(1, 20)
+
+fun normalizeMemoryRecallMinScore(value: Double): Double =
+    if (value.isFinite()) value.coerceIn(0.0, 1.0) else 0.35
 
 @Serializable
 data class QuickMessage(

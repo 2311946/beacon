@@ -6,9 +6,14 @@ import java.util.Locale
 import kotlin.math.pow
 
 internal const val DEFAULT_MEMORY_RECALL_TOP_K = 6
+internal const val DEFAULT_MEMORY_RECALL_MIN_SCORE = 0.35
+internal const val MAX_MEMORY_RECALL_CHUNKS_PER_FILE = 2
 
 internal fun normalizeMemoryRecallTopK(value: Int): Int =
     me.rerere.rikkahub.data.model.normalizeMemoryRetrievalTopK(value)
+
+internal fun normalizeMemoryRecallMinScore(value: Double): Double =
+    me.rerere.rikkahub.data.model.normalizeMemoryRecallMinScore(value)
 
 internal data class MemoryRecallHit(
     val path: String,
@@ -25,7 +30,10 @@ internal fun recallLocalMemories(
     activeFiles: List<MemoryFile>,
     topK: Int,
     nowMillis: Long,
-): List<MemoryRecallHit> = selectMemoryRecallHits(localMemoryRecallCandidates(query, activeFiles, nowMillis), topK)
+    minScore: Double = DEFAULT_MEMORY_RECALL_MIN_SCORE,
+): List<MemoryRecallHit> = selectMemoryRecallHits(
+    localMemoryRecallCandidates(query, activeFiles, nowMillis), topK, minScore, normalizeScores = true,
+)
 
 internal fun localMemoryRecallCandidates(
     query: String,
@@ -67,24 +75,41 @@ internal fun localMemoryRecallCandidates(
     }
 }
 
-internal fun selectMemoryRecallHits(candidates: List<MemoryRecallHit>, topK: Int): List<MemoryRecallHit> {
-    val sorted = candidates.sortedWith(
-        compareByDescending<MemoryRecallHit> { it.score }
-            .thenBy { it.path }
-            .thenBy { it.chunkIndex }
-            .thenBy { it.version }
-            .thenBy { it.content }
-            .thenByDescending { it.updatedAt },
-    )
+internal fun selectMemoryRecallHits(
+    candidates: List<MemoryRecallHit>,
+    topK: Int,
+    minScore: Double = DEFAULT_MEMORY_RECALL_MIN_SCORE,
+    normalizeScores: Boolean = false,
+): List<MemoryRecallHit> {
+    val maximumScore = candidates.asSequence().map { it.score }.filter { it.isFinite() && it > 0.0 }.maxOrNull() ?: 0.0
+    if (maximumScore <= 0.0) return emptyList()
+    val threshold = normalizeMemoryRecallMinScore(minScore)
+    val sorted = candidates.asSequence()
+        .filter {
+            it.score.isFinite() && it.score > 0.0 &&
+                (if (normalizeScores) it.score / maximumScore else it.score) >= threshold
+        }
+        .sortedWith(
+            compareByDescending<MemoryRecallHit> { it.score }
+                .thenBy { it.path }
+                .thenBy { it.chunkIndex }
+                .thenBy { it.version }
+                .thenBy { it.content }
+                .thenByDescending { it.updatedAt },
+        )
 
     val result = mutableListOf<MemoryRecallHit>()
     val seenBodies = mutableSetOf<String>()
+    val chunksByFile = mutableMapOf<String, Int>()
     var remainingCodePoints = MAX_RECALL_RESULT_CODE_POINTS
     for (hit in sorted) {
+        val fileChunks = chunksByFile[hit.path] ?: 0
+        if (fileChunks >= MAX_MEMORY_RECALL_CHUNKS_PER_FILE) continue
         val codePoints = hit.content.codePointCount(0, hit.content.length)
         if (codePoints > remainingCodePoints || !seenBodies.add(hit.content)) continue
         // 预算按 Unicode code point 计量，始终保留完整原文片段。
         result += hit
+        chunksByFile[hit.path] = fileChunks + 1
         remainingCodePoints -= codePoints
         if (result.size == normalizeMemoryRecallTopK(topK)) break
     }
@@ -98,9 +123,12 @@ private const val MAX_RECALL_RESULT_CODE_POINTS = 6000
 private const val MILLIS_PER_RECALL_DAY = 86_400_000.0
 private val recallMarkerRegex = Regex("\\[(?:stated|role-experience)\\]", RegexOption.IGNORE_CASE)
 private val recallStopWords = setOf(
-    "我", "你", "他", "她", "它", "的", "了", "吗", "呢", "啊", "吧", "呀", "是", "在", "和", "与", "及",
+    "我", "你", "他", "她", "它", "的", "了", "吗", "呢", "吧", "是", "在", "有", "这", "那",
+    "啊", "呀", "哦", "嗯", "嘛", "啦", "着", "过", "得", "地", "就", "也", "都", "还", "又", "并",
+    "和", "与", "及", "或", "但", "而", "被", "把", "给", "从", "到", "为", "对", "向", "于",
     "请问", "什么", "怎么", "如何", "是否", "哪些", "这个", "那个", "一下", "帮我", "告诉", "诉我",
-    "的是", "的吗", "我的", "我们", "你们", "他们", "关于", "可以", "能否",
+    "的是", "了吗", "呢吗", "我的", "我们", "你们", "他们", "她们", "它们", "自己", "然后", "因为", "所以",
+    "如果", "但是", "关于", "可以", "能否", "有没有", "是不是", "为什么", "怎么样", "还是说",
     "a", "an", "the", "and", "or", "of", "to", "in", "on", "at", "for", "from", "with", "as", "by",
     "i", "me", "my", "we", "our", "you", "your", "it", "its", "this", "that", "these", "those",
     "is", "are", "am", "was", "were", "be", "been", "do", "does", "did", "have", "has", "had",

@@ -21,7 +21,7 @@ internal data class MemoryRecallSnapshotItem(
 internal fun encodeMemoryRecallSnapshot(hits: List<MemoryRecallHit>): String? {
     val items = hits.distinctBy { listOf(it.path, it.version, it.chunkIndex.toString(), it.content) }
         .map { MemoryRecallSnapshotItem(it.path, it.version, it.chunkIndex, it.content) }
-    return items.takeIf { it.isNotEmpty() }?.let { JsonInstant.encodeToString(it) }
+    return JsonInstant.encodeToString(items)
 }
 
 internal fun decodeMemoryRecallSnapshot(value: String?): List<MemoryRecallSnapshotItem> {
@@ -52,9 +52,10 @@ internal suspend fun MemoryRepository.recallForChat(
     query: String,
     topK: Int,
     nowMillis: Long,
+    minScore: Double = DEFAULT_MEMORY_RECALL_MIN_SCORE,
 ): List<MemoryRecallHit> {
     if (query.isBlank()) return emptyList()
-    return recallLocalMemories(query, getActiveFiles(namespace), topK, nowMillis)
+    return recallLocalMemories(query, getActiveFiles(namespace), topK, nowMillis, minScore)
 }
 
 /** 从固定 base 重建尾部，不在旧召回结果上追加；不进入 session 或 RenderedPrefixStore。 */

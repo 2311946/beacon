@@ -70,6 +70,25 @@ class ConversationSession(
 
     val messageQueue = MessageQueue()
 
+    @Volatile
+    private var autoCompressionInProgress = false
+    private var autoCompressedReplyId: Uuid? = null
+
+    /** 自动压缩占用队列派发期间，避免发送入口绕过压缩。 */
+    internal fun tryStartAutoCompression(replyId: Uuid): Boolean = synchronized(this) {
+        if (autoCompressionInProgress || autoCompressedReplyId == replyId) return false
+        autoCompressedReplyId = replyId
+        autoCompressionInProgress = true
+        true
+    }
+
+    internal fun finishAutoCompression() {
+        synchronized(this) { autoCompressionInProgress = false }
+    }
+
+    internal val isAutoCompressionInProgress: Boolean
+        get() = autoCompressionInProgress
+
     /**
      * 页面切换和 SSE 重连只加载一次。[load] 返回 null 表示数据库里没有这个会话，改用 [create] 新建。
      * 加载完成前会话不接受修改，所以不会出现加载结果覆盖新内容的情况。

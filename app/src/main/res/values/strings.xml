@@ -104,6 +104,9 @@
   <string name="assistant_page_recent_chats_desc">When enabled, allows the assistant to search past conversations for relevant information</string>
   <string name="assistant_page_group_history_injection">Always inject group chat history</string>
   <string name="assistant_page_group_history_injection_desc">When enabled, injects the latest group chat messages into every private chat turn. When disabled, injects them only when your message mentions group chats or group members.</string>
+  <string name="assistant_page_memory_min_score">Minimum memory relevance</string>
+  <string name="assistant_page_memory_min_score_label">Threshold (0–1)</string>
+  <string name="assistant_page_memory_min_score_desc">Fragments below this normalized score are not injected. Default 0.35; higher values are stricter.</string>
   <string name="assistant_page_regex_affecting_scopes">Affecting Scopes:</string>
   <string name="assistant_page_regex_desc">Define regex patterns to transform messages before sending/receiving</string>
   <string name="assistant_page_regex_find_regex">Find Regex</string>
@@ -319,6 +322,7 @@
   <string name="emoji_picker_search_placeholder">Search emojis...</string>
   <string name="emoji_picker_select_skin_tone">Select Skin Tone</string>
   <string name="error_title_compress_conversation">Conversation compression failed</string>
+  <string name="error_title_auto_compress_conversation">Automatic conversation compression failed</string>
   <string name="error_title_generate_title">Auto title generation failed</string>
   <string name="error_title_generation">Message generation failed</string>
   <string name="error_title_operation">Operation failed</string>
@@ -789,6 +793,16 @@
   <string name="setting_model_page_reset_to_default">Reset to default</string>
   <string name="setting_model_page_enable_suggestion">Enable Chat Suggestions</string>
   <string name="setting_model_page_enable_auto_title">Auto-generate Conversation Titles</string>
+  <string name="setting_general_page_enable_auto_compress">Automatically compress context</string>
+  <string name="setting_general_page_enable_auto_compress_desc">After a reply, summarize the conversation when context usage reaches the threshold. Original messages remain available, and compression uses an extra model request.</string>
+  <string name="setting_general_page_auto_compress_threshold">Compression threshold</string>
+  <string name="setting_general_page_compression_model">Compression model</string>
+  <string name="setting_general_page_compression_model_follow">Follow current assistant model</string>
+  <string name="setting_general_page_compression_model_desc">Used for manual and automatic private chat compression. Choose a lower-cost chat model, or clear to follow the current conversation model. The model must support the history length; switching models cannot reuse the original chat model prompt cache.</string>
+  <string name="compression_model_unavailable">The selected compression model is missing, incompatible, or its provider is disabled. Select another model or clear the selection to follow the assistant model.</string>
+  <string name="setting_general_page_auto_compress_threshold_desc">After a reply, start compression when the latest request input reaches this percentage of the effective context window. Default: 80%.</string>
+  <string name="setting_general_page_auto_compress_context_cap">Large-context reference cap</string>
+  <string name="setting_general_page_auto_compress_context_cap_desc">For models with very large or unknown windows, cap the reference window used for automatic compression. Default: 128,000 tokens.</string>
   <string name="setting_model_page_suggestion_model">Chat Suggestion Model</string>
   <string name="setting_model_page_suggestion_model_desc">Model used to generate conversation suggestions. If not set, uses the fast model</string>
   <string name="setting_model_page_suggestion_prompt_vars">Variables: Conversation content: {content}, Language: {locale}</string>
@@ -1535,7 +1549,7 @@
   <string name="search_picker_off">Off</string>
   <string name="search_picker_status_off">Turned off</string>
   <string name="search_picker_off_description">The model answers only from what it already knows and will not access the web.</string>
-  <string name="chat_page_compress_checkpoint_title">Earlier messages compressed into a summary</string>
+  <string name="chat_page_compress_checkpoint_title">🗜️ Context compressed</string>
   <string name="chat_page_compress_checkpoint_hint">Messages above this line are no longer sent to the model; this summary replaces them. Delete the summary to send the full history again.</string>
   <string name="chat_page_compress_blocked_generating">Stop the generation before compressing the context</string>
   <string name="chat_page_compress_nothing_to_compress">No new messages to compress since the last summary</string>

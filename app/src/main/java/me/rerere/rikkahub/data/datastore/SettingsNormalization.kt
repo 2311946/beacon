@@ -2,6 +2,19 @@ package me.rerere.rikkahub.data.datastore
 
 import kotlin.uuid.Uuid
 
+val AUTO_COMPRESS_THRESHOLD_RANGE = 0.5f..0.95f
+const val AUTO_COMPRESS_CONTEXT_CAP_MIN = 32_000
+const val AUTO_COMPRESS_CONTEXT_CAP_MAX = 1_024_000
+
+internal fun autoCompressTriggerTokens(
+    modelContextLength: Int?,
+    threshold: Float,
+    contextCap: Int,
+): Int {
+    val effectiveContextLength = modelContextLength?.takeIf { it > 0 }?.let { minOf(it, contextCap) } ?: contextCap
+    return (effectiveContextLength * threshold).toInt()
+}
+
 /** 删除入口也检查最新列表，避免过期页面或连续点击删掉最后一个助手。 */
 internal fun Settings.withAssistantRemoved(id: Uuid): Settings {
     val remaining = assistants.filterNot { it.id == id }
@@ -99,4 +112,9 @@ internal fun Settings.withoutInvalidReferences(): Settings {
 private fun Settings.withValuesInRange(): Settings = copy(
     searchServiceSelected = searchServiceSelected.coerceIn(0, (searchServices.size - 1).coerceAtLeast(0)),
     defaultTTSPlaybackSpeed = defaultTTSPlaybackSpeed.coerceIn(0.5f, 2.0f),
+    autoCompressThreshold = autoCompressThreshold.coerceIn(AUTO_COMPRESS_THRESHOLD_RANGE),
+    autoCompressContextCap = autoCompressContextCap.coerceIn(
+        AUTO_COMPRESS_CONTEXT_CAP_MIN,
+        AUTO_COMPRESS_CONTEXT_CAP_MAX,
+    ),
 )

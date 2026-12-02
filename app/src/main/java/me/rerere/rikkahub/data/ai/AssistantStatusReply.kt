@@ -23,6 +23,9 @@ private val statusMarkers = listOf(
 )
 private val statusFence = Regex("^ {0,3}(?:(?:[-+*]|[0-9]{1,9}[.)]) +)?(`{3,}|~{3,})(.*)$")
 private val statusThinkTag = Regex("</?(?:think|thinking|analysis)\\s*>", RegexOption.IGNORE_CASE)
+private val inlineStatusSuffix = Regex(
+    "(?s)(<beacon_status>|\\[beacon_status\\])(.*?)(</beacon_status>|\\[/beacon_status\\])\\s*$",
+)
 
 /** 只读取本轮最终处理写入的辅助 metadata，不从正文或工具结果推导状态。 */
 internal fun UIMessage.generatedAssistantStatus(): String? {
@@ -137,6 +140,26 @@ private fun String.statusSuffix(hideShortPrefix: Boolean): StatusSuffix? {
                         if (from > 0 && this[from - 1] == '\n') from--
                         if (from > 0 && this[from - 1] == '\r') from--
                         return StatusSuffix(from, status)
+                    }
+                }
+
+                // 有些模型会把状态标签直接拼在正文末尾，而不是另起一行。
+                // 仍只接受文本行末尾的完整标签，避免误删正文中间的 XML/Markdown 示例。
+                inlineStatusSuffix.find(candidate)?.let { match ->
+                    val open = match.groupValues[1]
+                    val close = match.groupValues[3]
+                    val sameMarker = statusMarkers.any { it.first == open && it.second == close }
+                    val prefix = candidate.substring(0, match.range.first)
+                    val trimmedPrefix = prefix.trimStart()
+                    val looksLikeExample = prefix != trimmedPrefix ||
+                        trimmedPrefix.startsWith(">") ||
+                        trimmedPrefix.endsWith(":") ||
+                        trimmedPrefix.endsWith("：")
+                    if (sameMarker && match.range.first > 0 && !looksLikeExample) {
+                        return StatusSuffix(
+                            from = offset + match.range.first,
+                            status = parseReplyStatus(match.groupValues[2]),
+                        )
                     }
                 }
             }

@@ -59,7 +59,9 @@ import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.groupByDirectory
 import me.rerere.rikkahub.data.model.memoryTitleOf
 import me.rerere.rikkahub.data.model.normalizeMemoryRetrievalTopK
+import me.rerere.rikkahub.data.ai.normalizeMemoryRecallMinScore
 import kotlinx.coroutines.launch
+import java.util.Locale
 import me.rerere.rikkahub.ui.components.ai.ExtensionEmptyState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
@@ -189,6 +191,7 @@ fun AssistantMemoryPage(id: String) {
                         memoryEmbeddingSettings = settings.memoryEmbedding,
                         onUpdateAssistant = { vm.update(it) },
                         onUpdateMemoryRetrievalTopK = vm::updateMemoryRetrievalTopK,
+                        onUpdateMemoryRecallMinScore = vm::updateMemoryRecallMinScore,
                         onSaveMemoryEmbeddingSettings = vm::updateMemoryEmbedding,
                     )
                 }
@@ -203,12 +206,16 @@ private fun MemorySettingsTab(
     memoryEmbeddingSettings: MemoryEmbeddingSettings,
     onUpdateAssistant: (Assistant) -> Unit,
     onUpdateMemoryRetrievalTopK: (Int) -> Unit,
+    onUpdateMemoryRecallMinScore: (Double) -> Unit,
     onSaveMemoryEmbeddingSettings: (MemoryEmbeddingSettings) -> Unit,
 ) {
     val currentAssistant by rememberUpdatedState(assistant)
     val currentOnUpdateTopK by rememberUpdatedState(onUpdateMemoryRetrievalTopK)
+    val currentOnUpdateMinScore by rememberUpdatedState(onUpdateMemoryRecallMinScore)
     var showMemoryRetrievalTopKDialog by remember(assistant.id) { mutableStateOf(false) }
     var memoryRetrievalTopKInput by remember(assistant.id) { mutableStateOf("") }
+    var showMemoryRecallMinScoreDialog by remember(assistant.id) { mutableStateOf(false) }
+    var memoryRecallMinScoreInput by remember(assistant.id) { mutableStateOf("") }
     var showTimeReminderIntervalDialog by remember(assistant.id) { mutableStateOf(false) }
     var timeReminderIntervalInput by remember(assistant.id) { mutableStateOf("") }
 
@@ -243,6 +250,41 @@ private fun MemorySettingsTab(
             },
             dismissButton = {
                 TextButton(onClick = { showMemoryRetrievalTopKDialog = false }) {
+                    Text(stringResource(R.string.assistant_page_cancel))
+                }
+            },
+        )
+    }
+
+    if (showMemoryRecallMinScoreDialog) {
+        val minScore = memoryRecallMinScoreInput.trim().toDoubleOrNull()
+        AlertDialog(
+            onDismissRequest = { showMemoryRecallMinScoreDialog = false },
+            title = { Text(stringResource(R.string.assistant_page_memory_min_score)) },
+            text = {
+                TextField(
+                    value = memoryRecallMinScoreInput,
+                    onValueChange = { memoryRecallMinScoreInput = it },
+                    label = { Text(stringResource(R.string.assistant_page_memory_min_score_label)) },
+                    supportingText = { Text(stringResource(R.string.assistant_page_memory_min_score_desc)) },
+                    isError = minScore == null || minScore !in 0.0..1.0,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = minScore != null && minScore in 0.0..1.0,
+                    onClick = {
+                        minScore?.let { currentOnUpdateMinScore(it) }
+                        showMemoryRecallMinScoreDialog = false
+                    },
+                ) {
+                    Text(stringResource(R.string.assistant_page_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMemoryRecallMinScoreDialog = false }) {
                     Text(stringResource(R.string.assistant_page_cancel))
                 }
             },
@@ -339,6 +381,21 @@ private fun MemorySettingsTab(
                 onClick = {
                     memoryRetrievalTopKInput = normalizeMemoryRetrievalTopK(currentAssistant.memoryRetrievalTopK).toString()
                     showMemoryRetrievalTopKDialog = true
+                },
+            )
+            item(
+                headlineContent = { Text(stringResource(R.string.assistant_page_memory_min_score)) },
+                supportingContent = { Text(stringResource(R.string.assistant_page_memory_min_score_desc)) },
+                trailingContent = {
+                    Text(
+                        text = "%.2f".format(Locale.ROOT, normalizeMemoryRecallMinScore(assistant.memoryRecallMinScore)),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                },
+                onClick = {
+                    memoryRecallMinScoreInput = normalizeMemoryRecallMinScore(currentAssistant.memoryRecallMinScore).toString()
+                    showMemoryRecallMinScoreDialog = true
                 },
             )
             switchItem(

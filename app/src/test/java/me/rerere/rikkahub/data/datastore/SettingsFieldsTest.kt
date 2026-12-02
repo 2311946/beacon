@@ -248,6 +248,53 @@ class SettingsFieldsTest {
     }
 
     @Test
+    fun `automatic compression defaults are enabled and persist`() {
+        assertEquals(true, Settings().enableAutoCompress)
+        assertEquals(0.8f, Settings().autoCompressThreshold)
+        assertEquals(128_000, Settings().autoCompressContextCap)
+        assertEquals(true, emptyPreferences().toSettings().enableAutoCompress)
+        assertEquals(0.8f, emptyPreferences().toSettings().autoCompressThreshold)
+        assertEquals(128_000, emptyPreferences().toSettings().autoCompressContextCap)
+
+        val settings = SAMPLE.copy(
+            enableAutoCompress = false,
+            autoCompressThreshold = 0.65f,
+            autoCompressContextCap = 256_000,
+        )
+        val preferences = mutablePreferencesOf().apply { putSettings(settings) }
+        assertEquals(settings, preferences.toSettings())
+    }
+
+    @Test
+    fun `compression model defaults to following the assistant model`() {
+        assertEquals(null, Settings().compressionModelId)
+        assertEquals(null, emptyPreferences().toSettings().compressionModelId)
+
+        val settings = SAMPLE.copy(compressionModelId = id(32))
+        val preferences = mutablePreferencesOf().apply { putSettings(settings) }
+        assertEquals(id(32), preferences.toSettings().compressionModelId)
+        assertEquals(settings, preferences.toSettings())
+    }
+
+    @Test
+    fun `automatic compression threshold and context cap are normalized to safe ranges`() {
+        assertEquals(AUTO_COMPRESS_THRESHOLD_RANGE.start, Settings(autoCompressThreshold = 0.1f).normalized().autoCompressThreshold)
+        assertEquals(AUTO_COMPRESS_THRESHOLD_RANGE.endInclusive, Settings(autoCompressThreshold = 1.0f).normalized().autoCompressThreshold)
+        assertEquals(AUTO_COMPRESS_CONTEXT_CAP_MIN, Settings(autoCompressContextCap = 1).normalized().autoCompressContextCap)
+        assertEquals(AUTO_COMPRESS_CONTEXT_CAP_MAX, Settings(autoCompressContextCap = Int.MAX_VALUE).normalized().autoCompressContextCap)
+        assertEquals(0.8f, Settings(autoCompressThreshold = 0.8f).normalized().autoCompressThreshold)
+        assertEquals(128_000, Settings(autoCompressContextCap = 128_000).normalized().autoCompressContextCap)
+    }
+
+    @Test
+    fun `automatic compression trigger uses model window and reference cap`() {
+        assertEquals(12_800, autoCompressTriggerTokens(16_000, 0.8f, 128_000))
+        assertEquals(102_400, autoCompressTriggerTokens(128_000, 0.8f, 128_000))
+        assertEquals(102_400, autoCompressTriggerTokens(1_000_000, 0.8f, 128_000))
+        assertEquals(102_400, autoCompressTriggerTokens(null, 0.8f, 128_000))
+    }
+
+    @Test
     fun `memory embedding defaults are opt in for legacy and new settings`() {
         val defaults = MemoryEmbeddingSettings()
         assertFalse(defaults.enabled)
@@ -650,6 +697,10 @@ private val SAMPLE = Settings(
     memoryModelReasoningLevel = ReasoningLevel.HIGH,
     imageGenerationModelId = id(3),
     enableAutoTitle = false,
+    enableAutoCompress = false,
+    autoCompressThreshold = 0.65f,
+    autoCompressContextCap = 256_000,
+    compressionModelId = id(32),
     titlePrompt = "title",
     translateModeId = id(4),
     translatePrompt = "translate",
@@ -660,7 +711,11 @@ private val SAMPLE = Settings(
     ocrModelId = id(5),
     ocrPrompt = "ocr",
     assistantId = id(20),
-    providers = listOf(ProviderSetting.OpenAI(id = id(31), name = "Provider")),
+    providers = listOf(ProviderSetting.OpenAI(
+        id = id(31),
+        name = "Provider",
+        models = listOf(Model(id = id(32), modelId = "cheap-compressor", displayName = "Cheap Compressor")),
+    )),
     assistants = listOf(Assistant(id = id(20), name = "Assistant")),
     assistantStatuses = mapOf(id(20).toString() to AssistantStatus("刚说过早安☀️", 1_000L, "想你了🥺")),
     groupChats = listOf(GroupChat(id = id(40), name = "Group", memberIds = listOf(id(20)))),
@@ -713,6 +768,10 @@ private val STORED_KEYS = setOf(
     "translate_model",
     "enable_suggestion",
     "enable_auto_title",
+    "enable_auto_compress",
+    "auto_compress_threshold",
+    "auto_compress_context_cap",
+    "compression_model",
     "image_generation_model",
     "title_prompt",
     "translation_prompt",

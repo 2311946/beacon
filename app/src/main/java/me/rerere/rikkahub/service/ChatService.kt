@@ -69,6 +69,7 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.hasUnansweredAutonomousWakeup
 import me.rerere.rikkahub.data.model.withDeliveredWakeup
 import me.rerere.rikkahub.data.model.lastWakeupIdleActivityAt
+import me.rerere.rikkahub.data.model.getCompressionModelOf
 import me.rerere.rikkahub.data.model.isRealWakeupUserActivity
 import kotlinx.datetime.toInstant
 import me.rerere.rikkahub.data.model.Assistant
@@ -512,7 +513,46 @@ class ChatService(
         if (session.state.value.isAwaitingToolApproval) {
             session.messageQueue.failReplyWaiters(context.getString(R.string.chat_page_voice_tool_approval))
         }
-        appScope.launch { dispatchNextQueuedMessage(session.id) }
+        val autoCompressReplyId = if (cause == null) reserveAutoCompression(session) else null
+        appScope.launch {
+            if (autoCompressReplyId == null) {
+                dispatchNextQueuedMessage(session.id)
+                return@launch
+            }
+            try {
+                compressConversation(session.id, additionalPrompt = "").onFailure { error ->
+                    addError(
+                        error = error,
+                        conversationId = session.id,
+                        title = context.getString(R.string.error_title_auto_compress_conversation),
+                    )
+                }
+            } finally {
+                session.finishAutoCompression()
+                dispatchNextQueuedMessage(session.id)
+            }
+        }
+    }
+
+    /** 在生成完成回调的同步段内预留自动压缩，防止新的发送入口抢先派发队列。 */
+    private fun reserveAutoCompression(session: ConversationSession): Uuid? {
+        if (!session.isInitialized || session.isGenerating || session.messageQueue.state.value.paused) return null
+        val settings = settingsStore.settingsFlow.value.takeUnless { it.init } ?: return null
+        if (!settings.enableAutoCompress) return null
+        val conversation = session.state.value
+        if (conversation.config?.isGroupChat == true ||
+            settings.groupChats.any { it.conversationId == conversation.id } ||
+            conversation.isAwaitingToolApproval) return null
+        val reply = conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
+        val promptTokens = reply.lastRequestUsage()?.promptTokens?.takeIf { it > 0 } ?: return null
+        val modelContextLength = settings.getChatModelOf(conversation)?.contextLength
+        val triggerTokens = me.rerere.rikkahub.data.datastore.autoCompressTriggerTokens(
+            modelContextLength = modelContextLength,
+            threshold = settings.autoCompressThreshold,
+            contextCap = settings.autoCompressContextCap,
+        )
+        if (promptTokens < triggerTokens) return null
+        return reply.id.takeIf { session.tryStartAutoCompression(it) }
     }
 
     // 保留 UI/Web 的入口，生命周期和状态查询统一交给 SessionManager。
@@ -834,8 +874,8 @@ class ChatService(
     private fun dispatchNextQueuedMessage(conversationId: Uuid): Job? {
         val session = sessionManager.get(conversationId) ?: return null
         synchronized(session) {
-            // A pending tool approval is still part of the current turn.
-            if (session.getJob() != null || session.state.value.isAwaitingToolApproval) return null
+            // A pending tool approval or automatic compression is still part of the current turn.
+            if (session.getJob() != null || session.isAutoCompressionInProgress || session.state.value.isAwaitingToolApproval) return null
             val next = session.messageQueue.takeNext() ?: return null
             session.submittingMessage = next
             return sendQueuedMessage(session, next)
@@ -1774,10 +1814,20 @@ class ChatService(
                 node.currentMessage.getTools().any { it.isPending || it.canResumeExecution }
             }) { context.getString(R.string.chat_page_compress_handle_pending_tools) }
 
-            // 必须和对话用同一个模型、同一套请求组装，才能命中提示词缓存
-            val turn = requestFactory.createContext(settingsStore.awaitLoaded(), conversation)
+            val settings = settingsStore.awaitLoaded()
+            // 摘要生成可单独使用成本更低的模型。
+            val turn = requestFactory.createContext(settings, conversation)
+            val compressionModel = settings.getCompressionModelOf(conversation)
+                ?: throw IllegalStateException(context.getString(R.string.compression_model_unavailable))
+            val compressionProvider = compressionModel.findProvider(settings.providers)
+                ?: throw IllegalStateException(context.getString(R.string.compression_model_unavailable))
+            val compressionTurn = turn.withModel(
+                model = compressionModel,
+                providerSetting = compressionProvider,
+                tools = emptyList(),
+            )
             val summary = requestFactory.generateCompressionSummary(
-                turn = turn,
+                turn = compressionTurn,
                 messages = conversation.currentMessages.take(endIndex),
                 compressPrompt = buildCompressPrompt(
                     additionalPrompt = additionalPrompt,

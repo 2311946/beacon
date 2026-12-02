@@ -132,6 +132,19 @@ fun Settings.getAssistantOf(conversation: Conversation): Assistant {
 }
 
 /** 会话使用的聊天模型；会话开始后内置搜索以会话上固定的开关为准。 */
+fun Settings.getCompressionModelOf(conversation: Conversation): Model? {
+    val selectedId = compressionModelId ?: return getChatModelOf(conversation)
+    return providers.asSequence()
+        .filter { it.enabled }
+        .flatMap { it.models.asSequence() }
+        .firstOrNull { model ->
+            model.id == selectedId &&
+                model.type == me.rerere.ai.provider.ModelType.CHAT &&
+                model.providerOverwrite?.enabled != false
+        }
+}
+
+/** 会话使用的聊天模型；会话开始后内置搜索以会话上固定的开关为准。 */
 fun Settings.getChatModelOf(conversation: Conversation): Model? {
     val assistantModel = findModelById(getStoredAssistantOf(conversation).chatModelId ?: chatModelId)
     val config = conversation.config ?: return assistantModel

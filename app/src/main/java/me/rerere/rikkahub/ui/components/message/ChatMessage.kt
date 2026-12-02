@@ -415,7 +415,9 @@ private const val COLLAPSED_VISIBLE_STEPS = 2
 @Composable
 private fun ChatMessageRecallPanel(snapshot: String?) {
     val fragments = remember(snapshot) { decodeMemoryRecallSnapshot(snapshot) }
-    if (fragments.isEmpty()) return
+    // 空数组是“本轮已参与记忆召回但没有命中”的明确快照；null/空白和非法旧值仍不显示面板。
+    val isEmptyRecall = snapshot?.trim() == "[]"
+    if (fragments.isEmpty() && !isEmptyRecall) return
     var expanded by androidx.compose.runtime.saveable.rememberSaveable(snapshot) {
         mutableStateOf(false)
     }
@@ -457,7 +459,13 @@ private fun ChatMessageRecallPanel(snapshot: String?) {
                     modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    fragments.forEach { fragment ->
+                    if (fragments.isEmpty()) {
+                        Text(
+                            text = "无相关记忆召回",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else fragments.forEach { fragment ->
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = MaterialTheme.shapes.small,

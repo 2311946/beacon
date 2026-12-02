@@ -104,6 +104,9 @@
   <string name="assistant_page_recent_chats_desc">启用后，允许助手在过去的对话中搜索相关信息</string>
   <string name="assistant_page_group_history_injection">始终注入群聊记录</string>
   <string name="assistant_page_group_history_injection_desc">开启后，每轮私聊都会注入最近的群聊消息；关闭后，仅当你的消息提到群聊或群成员时自动注入。</string>
+  <string name="assistant_page_memory_min_score">记忆召回最低相关度</string>
+  <string name="assistant_page_memory_min_score_label">阈值（0–1）</string>
+  <string name="assistant_page_memory_min_score_desc">低于此归一化分数的片段不会注入，默认 0.35。分数越高越严格，宁可少召回也不注入低相关内容。</string>
   <string name="assistant_page_regex_affecting_scopes">影响范围：</string>
   <string name="assistant_page_regex_desc">定义正则表达式模式，在发送/接收消息前对其进行转换</string>
   <string name="assistant_page_regex_find_regex">查找正则表达式</string>
@@ -319,6 +322,7 @@
   <string name="emoji_picker_search_placeholder">搜索表情符号...</string>
   <string name="emoji_picker_select_skin_tone">选择肤色</string>
   <string name="error_title_compress_conversation">对话压缩失败</string>
+  <string name="error_title_auto_compress_conversation">自动压缩对话失败</string>
   <string name="error_title_generate_title">自动生成标题失败</string>
   <string name="error_title_generation">消息生成失败</string>
   <string name="error_title_operation">操作失败</string>
@@ -1141,6 +1145,16 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_model_page_fast_model_desc">用于生成标题、聊天建议以及执行其他快速或后台任务</string>
   <string name="setting_model_page_enable_suggestion">启用聊天建议</string>
   <string name="setting_model_page_enable_auto_title">自动生成对话标题</string>
+  <string name="setting_general_page_enable_auto_compress">自动压缩上下文</string>
+  <string name="setting_general_page_enable_auto_compress_desc">回复完成后，当上下文占用达到设定比例时自动生成摘要。原始聊天记录仍会保留，压缩会产生额外模型调用。</string>
+  <string name="setting_general_page_auto_compress_threshold">自动压缩阈值</string>
+  <string name="setting_general_page_compression_model">压缩用模型</string>
+  <string name="setting_general_page_compression_model_follow">跟随当前助手模型</string>
+  <string name="setting_general_page_compression_model_desc">用于单聊手动和自动压缩，可选择成本较低的聊天模型。清除选择后跟随当前会话的助手模型。请确保所选模型能容纳待压缩的历史；更换模型无法复用原聊天模型的提示词缓存。</string>
+  <string name="compression_model_unavailable">所选压缩模型不存在、类型不符或服务商已停用，请重新选择压缩用模型，或清除选择以跟随助手模型。</string>
+  <string name="setting_general_page_auto_compress_threshold_desc">回复完成后，最近一次请求的输入 token 达到有效上下文窗口的此比例时开始压缩。默认：80%。</string>
+  <string name="setting_general_page_auto_compress_context_cap">大上下文参考上限</string>
+  <string name="setting_general_page_auto_compress_context_cap_desc">模型上下文窗口很大或未设置时，用此上限计算自动压缩触发点。默认：128,000 token。</string>
   <string name="assistant_page_gradient_background">渐变背景</string>
   <string name="assistant_page_gradient_background_desc">在聊天页面使用动态渐变背景</string>
   <string name="assistant_page_workspace">工作区</string>
@@ -1537,7 +1551,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="search_picker_off">关闭</string>
   <string name="search_picker_status_off">已关闭</string>
   <string name="search_picker_off_description">模型只根据已有知识回答，不会访问网络。</string>
-  <string name="chat_page_compress_checkpoint_title">以上内容已压缩为摘要</string>
+  <string name="chat_page_compress_checkpoint_title">🗜️ 上下文已压缩</string>
   <string name="chat_page_compress_checkpoint_hint">分隔线以上的消息不再发送给模型，由这份摘要代替。删除摘要即可恢复发送完整历史。</string>
   <string name="chat_page_compress_blocked_generating">请先停止生成再压缩上下文</string>
   <string name="chat_page_compress_conversation_changed">对话在压缩期间发生变化，请重试</string>

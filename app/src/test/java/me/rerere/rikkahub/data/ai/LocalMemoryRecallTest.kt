@@ -197,6 +197,36 @@ class LocalMemoryRecallTest {
     }
 
     @Test
+    fun `每个文件最多保留两个片段并把名额让给其他文件`() {
+        val crowded = file("coffee 第一段\n\ncoffee 第二段\n\ncoffee 第三段", path = "/crowded.md")
+        val other = file("coffee 其他文件", path = "/other.md")
+
+        val hits = recall("coffee", crowded, other, topK = 6)
+
+        assertEquals(3, hits.size)
+        assertEquals(2, hits.count { it.path == crowded.path })
+        assertEquals(1, hits.count { it.path == other.path })
+    }
+
+    @Test
+    fun `低于归一化阈值的片段不会注入`() {
+        val strong = file("coffee tea", path = "/strong.md")
+        val weak = file("coffee", path = "/weak.md")
+
+        val hits = recallLocalMemories("coffee tea", listOf(strong, weak), topK = 6, nowMillis = now, minScore = 0.8)
+
+        assertEquals(listOf("/strong.md"), hits.map { it.path })
+    }
+
+    @Test
+    fun `最低相关度默认值和非法值会规范化`() {
+        assertEquals(0.35, DEFAULT_MEMORY_RECALL_MIN_SCORE, 0.0)
+        assertEquals(0.35, normalizeMemoryRecallMinScore(Double.NaN), 0.0)
+        assertEquals(0.0, normalizeMemoryRecallMinScore(-1.0), 0.0)
+        assertEquals(1.0, normalizeMemoryRecallMinScore(2.0), 0.0)
+    }
+
+    @Test
     fun `K边界规范为一到二十且默认值为六`() {
         assertEquals(6, DEFAULT_MEMORY_RECALL_TOP_K)
         assertEquals(1, normalizeMemoryRecallTopK(Int.MIN_VALUE))
@@ -216,9 +246,10 @@ class LocalMemoryRecallTest {
 
         val hits = recall("coffee", memory)
 
-        assertEquals(listOf(firstLine, secondLine, "coffee 最后一段"), hits.map { it.content })
+        assertEquals(listOf(firstLine, secondLine), hits.map { it.content })
         assertTrue(hits.all { it.content.codePointCount(0, it.content.length) <= 600 })
         assertEquals("coffee 第一行\n第二行", recall("coffee", file("coffee 第一行\n第二行")).single().content)
+        assertTrue(recall("coffee", memory, topK = 6).size <= MAX_MEMORY_RECALL_CHUNKS_PER_FILE)
     }
 
     @Test

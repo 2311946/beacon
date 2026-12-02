@@ -41,6 +41,15 @@ class ChatMemoryRecallTest {
     }
 
     @Test
+    fun `empty recall snapshot is persisted distinctly from missing snapshot`() {
+        val encoded = encodeMemoryRecallSnapshot(emptyList())
+
+        assertEquals("[]", encoded)
+        assertTrue(decodeMemoryRecallSnapshot(encoded).isEmpty())
+        assertTrue(decodeMemoryRecallSnapshot(null).isEmpty())
+    }
+
+    @Test
     fun `snapshot JSON round trips fragment source and content and deduplicates hits`() {
         val first = hit("第一段", "/topics/茶.md").copy(version = "v3", chunkIndex = 2)
         val duplicate = first.copy(score = 10.0)

@@ -18,11 +18,17 @@ class HybridMemoryRecall internal constructor(
     internal constructor(repository: MemoryRepository, embedder: MemoryEmbedder, store: SettingsStore) :
         this(repository, embedder, { store.settingsFlow.value.memoryEmbedding })
 
-    internal suspend fun recall(namespace: String, query: String, topK: Int, nowMillis: Long): List<MemoryRecallHit> {
+    internal suspend fun recall(
+        namespace: String,
+        query: String,
+        topK: Int,
+        nowMillis: Long,
+        minScore: Double = DEFAULT_MEMORY_RECALL_MIN_SCORE,
+    ): List<MemoryRecallHit> {
         if (query.isBlank()) return emptyList()
         val files = repository.getActiveFiles(namespace)
         val lexical = localMemoryRecallCandidates(query, files, nowMillis)
-        val fallback = selectMemoryRecallHits(lexical, topK)
+        val fallback = selectMemoryRecallHits(lexical, topK, minScore, normalizeScores = true)
         val config = currentConfig()
         if (!config.enabled || !config.semanticWeight.isFinite() || config.semanticWeight <= 0.0 ||
             !validEmbeddingEndpoint(config.endpoint) || config.model.isBlank()) return fallback
@@ -36,12 +42,12 @@ class HybridMemoryRecall internal constructor(
                             it.contentHash == memoryContentHash(file.content) && it.embedding != null
                     }.map { file to it }
                 }
-                if (indexed.isEmpty()) return@withTimeoutOrNull freshLexical(namespace, query, topK, nowMillis)
+                if (indexed.isEmpty()) return@withTimeoutOrNull freshLexical(namespace, query, topK, nowMillis, minScore)
                 val boundedQuery = query.substring(0, query.offsetByCodePoints(0, query.codePointCount(0, query.length).coerceAtMost(2048)))
                 // DB 遍历可挂起；外发前重查开关和端点，不能在撤销后才发送旧配置查询。
-                if (currentConfig() != config) return@withTimeoutOrNull freshLexical(namespace, query, topK, nowMillis)
+                if (currentConfig() != config) return@withTimeoutOrNull freshLexical(namespace, query, topK, nowMillis, minScore)
                 val vector = embedder.embed(config, listOf(boundedQuery)).single()
-                if (currentConfig() != config) return@withTimeoutOrNull freshLexical(namespace, query, topK, nowMillis)
+                if (currentConfig() != config) return@withTimeoutOrNull freshLexical(namespace, query, topK, nowMillis, minScore)
                 val semantic = indexed.mapNotNull { (file, chunk) ->
                     val decoded = MemoryVectorCodec.decode(checkNotNull(chunk.embedding), chunk.embeddingDimensions) ?: return@mapNotNull null
                     val cosine = MemoryVectorCodec.cosine(vector, decoded) ?: return@mapNotNull null
@@ -65,25 +71,28 @@ class HybridMemoryRecall internal constructor(
                     original != null && current != null && current.memoryRevision == original.memoryRevision &&
                         current.embeddingProfile == profile && current.content == hit.content
                 }
-                if (currentConfig() != config) return@withTimeoutOrNull freshLexical(namespace, query, topK, nowMillis)
-                mixMemoryRecall(localMemoryRecallCandidates(query, latest.values.toList(), nowMillis), currentSemantic, config.semanticWeight, topK, nowMillis)
-            } ?: freshLexical(namespace, query, topK, nowMillis)
+                if (currentConfig() != config) return@withTimeoutOrNull freshLexical(namespace, query, topK, nowMillis, minScore)
+                mixMemoryRecall(localMemoryRecallCandidates(query, latest.values.toList(), nowMillis), currentSemantic, config.semanticWeight, topK, nowMillis, minScore)
+            } ?: freshLexical(namespace, query, topK, nowMillis, minScore)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            freshLexical(namespace, query, topK, nowMillis)
+            freshLexical(namespace, query, topK, nowMillis, minScore)
         }
     }
 
-    private suspend fun freshLexical(namespace: String, query: String, topK: Int, now: Long) =
-        recallLocalMemories(query, repository.getActiveFiles(namespace), topK, now)
+    private suspend fun freshLexical(namespace: String, query: String, topK: Int, now: Long, minScore: Double) =
+        recallLocalMemories(query, repository.getActiveFiles(namespace), topK, now, minScore)
 }
 
 /** 词法先去掉已有时间因子并按本轮最大值归一；余弦截在0..1，最后统一乘时间衰减。 */
 internal fun mixMemoryRecall(
     lexical: List<MemoryRecallHit>, semantic: List<MemoryRecallHit>, weight: Double, topK: Int, now: Long,
+    minScore: Double = DEFAULT_MEMORY_RECALL_MIN_SCORE,
 ): List<MemoryRecallHit> {
-    if (!weight.isFinite() || weight <= 0 || semantic.isEmpty()) return selectMemoryRecallHits(lexical, topK)
+    if (!weight.isFinite() || weight <= 0 || semantic.isEmpty()) {
+        return selectMemoryRecallHits(lexical, topK, minScore, normalizeScores = true)
+    }
     fun decay(hit: MemoryRecallHit): Double = 0.5 + 0.5 * 2.0.pow(-((now.toDouble() - hit.updatedAt).coerceAtLeast(0.0) / 86_400_000.0) / 90.0)
     fun key(hit: MemoryRecallHit) = Triple(hit.path, hit.version, hit.chunkIndex)
     val lexicalScores = lexical.associate { key(it) to it.score / decay(it) }
@@ -93,5 +102,5 @@ internal fun mixMemoryRecall(
     return selectMemoryRecallHits((lexical + semantic).distinctBy(::key).mapNotNull { hit ->
         val score = ((1 - w) * (lexicalScores[key(hit)] ?: 0.0) / maximum + w * (semanticScores[key(hit)] ?: 0.0)) * decay(hit)
         if (score > 0 && score.isFinite()) hit.copy(score = score) else null
-    }, topK)
+    }, topK, minScore)
 }

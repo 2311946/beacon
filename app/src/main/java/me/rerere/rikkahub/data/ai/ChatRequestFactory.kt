@@ -83,6 +83,30 @@ class ChatTurnContext(
 ) {
     // 本轮请求尾部的临时 USER；不写入历史，不受旧历史快照冻结。工具步骤/重试复用。
     val requestContextMessage: UIMessage = createTurnUserContext(currentTimePrompt, chatContext)
+
+    fun withModel(
+        model: Model,
+        providerSetting: ProviderSetting,
+        tools: List<Tool> = this.tools,
+    ): ChatTurnContext = ChatTurnContext(
+        settings = settings,
+        assistant = assistant,
+        model = model,
+        providerSetting = providerSetting,
+        conversationId = conversationId,
+        conversationSystemPrompt = conversationSystemPrompt,
+        workspaceCwd = workspaceCwd,
+        memoryNamespace = memoryNamespace,
+        tools = tools,
+        stickerPrompt = stickerPrompt,
+        chatContext = chatContext,
+        currentTimePrompt = currentTimePrompt,
+        isVoiceCallActive = isVoiceCallActive,
+        groupSystemPrompt = groupSystemPrompt,
+        memoryRecallQuery = memoryRecallQuery,
+        memoryRecallNowMillis = memoryRecallNowMillis,
+        contextMessageLimit = contextMessageLimit,
+    )
 }
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
@@ -214,7 +238,13 @@ class ChatRequestFactory(
                         .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                 }.let { final ->
                     if (final.getTools().any { !it.isExecuted }) final
-                    else final.copy(recallSnapshot = encodeMemoryRecallSnapshot(recalledHits.values.toList()))
+                    else final.copy(
+                        recallSnapshot = if (turn.assistant.enableMemory) {
+                            encodeMemoryRecallSnapshot(recalledHits.values.toList())
+                        } else {
+                            null
+                        },
+                    )
                 }.also { final ->
                     if (me.rerere.rikkahub.BuildConfig.DEBUG) {
                         val before = message.toText()
@@ -314,9 +344,11 @@ class ChatRequestFactory(
             hybridMemoryRecall?.recall(
                 turn.memoryNamespace, turn.memoryRecallQuery,
                 assistant.memoryRetrievalTopK, turn.memoryRecallNowMillis,
+                me.rerere.rikkahub.data.ai.normalizeMemoryRecallMinScore(assistant.memoryRecallMinScore),
             ) ?: memoryRepository.recallForChat(
                 turn.memoryNamespace, turn.memoryRecallQuery,
                 assistant.memoryRetrievalTopK, turn.memoryRecallNowMillis,
+                me.rerere.rikkahub.data.ai.normalizeMemoryRecallMinScore(assistant.memoryRecallMinScore),
             )
         } else emptyList()
         onMemoryRecall?.invoke(memoryHits)

@@ -178,6 +178,32 @@ class AssistantStatusReplyTest {
     }
 
     @Test
+    fun `inline status suffix is hidden from body`() = runTest {
+        val raw = UIMessage.assistant("正文$marker")
+        val preview = raw.transformAssistantStatusReply(0, false)
+        assertEquals("正文", preview.parts.text())
+        assertNull(preview.generatedAssistantStatus())
+
+        val finished = raw.transformAssistantStatusReply(0, true)
+        assertEquals("正文", finished.parts.text())
+        assertEquals("看书📖", finished.generatedAssistantStatus())
+    }
+
+    @Test
+    fun `inline status suffix split across Text parts is hidden`() = runTest {
+        val split = "正文$marker"
+        for (boundary in 1 until split.length) {
+            val raw = UIMessage.assistant("").copy(parts = listOf(
+                UIMessagePart.Text(split.take(boundary)),
+                UIMessagePart.Text(split.drop(boundary)),
+            ))
+            val result = raw.transformAssistantStatusReply(0, true)
+            assertEquals("边界 $boundary", "正文", result.parts.text())
+            assertEquals("边界 $boundary", "看书📖", result.generatedAssistantStatus())
+        }
+    }
+
+    @Test
     fun `CRLF and trailing blank lines remove only suffix separator`() = runTest {
         val result = UIMessage.assistant("正文\r\n\r\n$marker  \r\n\r\n")
             .transformAssistantStatusReply(0, true)

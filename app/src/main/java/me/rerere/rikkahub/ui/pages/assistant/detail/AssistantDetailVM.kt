@@ -239,6 +239,18 @@ class AssistantDetailVM(
         }
     }
 
+    fun updateMemoryRecallMinScore(value: Double) {
+        viewModelScope.launch {
+            settingsStore.update { settings ->
+                settings.copy(assistants = settings.assistants.map { latest ->
+                    if (latest.id == assistantId) latest.copy(
+                        memoryRecallMinScore = me.rerere.rikkahub.data.model.normalizeMemoryRecallMinScore(value),
+                    ) else latest
+                })
+            }
+        }
+    }
+
     fun updateMemoryEmbedding(settings: MemoryEmbeddingSettings) {
         if (!validEmbeddingEndpoint(settings.endpoint) || settings.model.isBlank() ||
             !settings.semanticWeight.isFinite() || settings.semanticWeight !in 0.0..1.0
